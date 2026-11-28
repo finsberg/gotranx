@@ -41,7 +41,7 @@ for single cells, read the start/period parameters and set them for the protocol
 cannot compile.
 **Do instead:** generate with `--shape single` for numba (or `--shape multiple` for always-2D).
 Keep singularity removal on: without it numba crashes on 0/0 at the removable poles, where numpy only
-warns.
+warns. For a model whose generation stalls with the guards (entry below), use numpy instead.
 <!-- verified: examples/run-python/main_numba.py text -->
 
 ## Automatic gating detection breaks Markov chains, and the error grows every beat
@@ -97,8 +97,25 @@ fluxes.
 the Rush–Larsen linearization (and inside `Conditional` branches since 2.6). Code generated before
 could have a wrong, even growing, linearization near the pole.
 **Do instead:** keep the guards (default). Use `--no-remove-singularities` only to reproduce old
-output exactly.
+output exactly, or when loading or generating does not finish (next entry).
 <!-- verified: git tags (d9f215c "guard removable singularities ... by default" first in v2.1.0; 8ba543c "guard a pole inside a conditional" first in v2.6.0) -->
+
+## Loading or generating code does not finish (singularity guards)
+
+**What happens:** `gotranx.load_ode`, `gotranx ode2py` (or another generator) runs for minutes
+without output for some models. Courtemanche 1998 (odezoo `courtemanche_1998`, after
+`cellml2ode`): `ode2py` did not finish in 120 s and `load_ode` not in 14 minutes; with the guards
+off, `ode2py` takes about 1 s.
+**Why:** the guards for removable singularities are found and checked with sympy, expression by
+expression, and for some models that takes very long (the cause in Courtemanche has not been traced
+further).
+**Do instead:** generate with `--no-remove-singularities` (in Python,
+`gotranx.load_ode(path, remove_singularities=False)`), and tell the user that the expressions at
+the removable poles are then unguarded: numpy only warns there, numba stops, so stay with numpy. A
+tool that loads the `.ode` itself with the defaults stalls the same way: fenicsx-beat's command line
+(`cell.ode_file`) calls `gotranx.load_ode` with the guards on and has no option to turn them off,
+so for such a model generate the code yourself and use fenicsx-beat's Python API.
+<!-- verified: courtemanche_1998 from odezoo 0.2, cellml2ode with gotranx 2.11: ode2py killed by a 120 s timeout, ode2py --no-remove-singularities 1.1 s, load_ode with guards killed after about 14 min; fenicsx-beat src/beat/cli/cellmodel.py calls gotranx.load_ode(cell.ode_file) -->
 
 ## "Dropping a guard whose replacement failed its numeric check"
 

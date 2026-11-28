@@ -8,7 +8,6 @@ import importlib
 import inspect
 import json
 import re
-import tomllib
 import typing
 from pathlib import Path
 
@@ -89,13 +88,16 @@ def test_marketplace_manifest():
     assert (_plugin_dir() / ".claude-plugin" / "plugin.json").is_file()
 
 
-def test_plugin_manifest_version_matches_package():
+def test_plugin_manifest_has_no_version():
+    """Without a version, plugin installs follow the repository's commits; a version would hold
+    users on it until someone remembers to change it at release."""
     plugin = json.loads(
         (_plugin_dir() / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8")
     )
     assert plugin["name"] == REPO
-    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    assert plugin["version"] == project["version"]
+    assert "version" not in plugin
+    (entry,) = _marketplace()["plugins"]
+    assert "version" not in entry
 
 
 def test_skill_frontmatter_is_portable_and_small():

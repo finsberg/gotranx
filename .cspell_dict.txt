@@ -18,14 +18,18 @@ betaz
 Biomed
 boolalg
 Cais
+capitalised
 capsys
 cardiomyocyte
 cass
 cbuild
 cellml
 cellmlfile
+cellmodel
+celltype
 cfile
 cipa
+clss
 cmap
 cmdnmax
 cmodel
@@ -36,6 +40,8 @@ coeff
 coeffs
 colorbar
 conds
+constexpr
+courtemanche
 cpath
 crossbridge
 crossbridges
@@ -49,6 +55,7 @@ cytosolic
 cytozoo
 dcai
 DCELL
+dolfin
 dolfinx
 doprint
 dpst
@@ -63,10 +70,14 @@ dxdt
 electrophysiological
 elif
 eltype
+endo
 epicardial
 errstate
 evalf
 exponentials
+exponentiate
+exponentiates
+exponentiating
 fenics
 fenicsx
 fgrl
@@ -86,6 +97,7 @@ getfixturevalue
 goss
 gotran
 gotranx
+grandi
 Hairer
 Hanek
 hasmethod
@@ -93,6 +105,7 @@ Hochbruck
 hprint
 Hustad
 imshow
+includable
 inds
 infty
 inlines
@@ -123,6 +136,7 @@ lmbda
 loadtxt
 logicalfunc
 loglog
+lsoda
 Margara
 mathcal
 mathrm
@@ -134,7 +148,9 @@ MPLBACKEND
 mpmath
 mpmathify
 MSVC
+mymodel
 myokit
+nagumo
 nbeats
 ndarray
 ndpointer
@@ -153,6 +169,7 @@ Nørsett
 odeblock
 odefile
 odefiles
+odesolver
 odezoo
 ohara
 ordmm
@@ -161,6 +178,7 @@ Ostermann
 outname
 pandoc
 panfilov
+pathlib
 pdst
 pdts
 Perego
@@ -191,6 +209,7 @@ Rodas
 rosenbrock
 rtol
 scalarparam
+schaeffer
 scipy
 sdpt
 sdtp
@@ -199,6 +218,7 @@ sharex
 simcardemsx
 Simula
 Skavhaug
+sknm
 spdt
 Spiteri
 sptd
@@ -219,6 +239,7 @@ tdsp
 tentusscher
 timesteps
 tols
+tomek
 topdown
 Torabi
 torord
@@ -232,16 +253,17 @@ Tsit
 tspd
 Tusscher
 Tveito
+tworld
 unqualify
 ureg
 userfunc
 varphi
 vcat
 Veneziani
-vffrt
 VFFRT
-vfrt
+vffrt
 VFRT
+vfrt
 viridis
 Wdouble
 Werror

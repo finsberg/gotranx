@@ -145,7 +145,9 @@ Generating code for a large model takes a while: ToR-ORd (45 states) takes ~15 s
 of it in sympy; `--format none` skips the formatter. Warnings "Dropping a guard whose replacement
 failed its numeric check" for `nai`, `ki`, `cli` or `clss` come from Nernst potentials
 (`log(c_o/c_i)` at `c_i = 0`, a logarithmic singularity that cannot be guarded) and are harmless —
-tell the user what they mean, do not hide them ([gotchas.md](gotchas.md)).
+tell the user what they mean, do not hide them ([gotchas.md](gotchas.md)). If loading or generating
+does not finish within a few minutes (Courtemanche 1998 is one such model), the singularity guards
+are the cause: use `--no-remove-singularities` ([gotchas.md](gotchas.md)).
 
 Find the names you will need in the generated module, not by guessing:
 

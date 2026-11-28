@@ -148,5 +148,5 @@ object → generate code via a `CodeGenerator` + `Template`**.
   Code plugin via `.claude-plugin/marketplace.json`). It names gotranx API, CLI commands/options and
   examples; update it when you add, rename or remove one — `tests/test_agent_skill.py` fails on stale
   names. It also names odezoo model ids, versions, commands and API, which the same test checks
-  against the installed odezoo (a test dependency). The plugin version follows the package version
-  (bump-my-version updates both).
+  against the installed odezoo (a test dependency). The plugin has no version on purpose: installs
+  follow the repository's commits, so a release needs no change to it.
