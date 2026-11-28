@@ -19,12 +19,19 @@ https://finsberg.github.io/gotranx/examples/second-order-rush-larsen/main.html (
 ## How to choose
 
 - **Cell model in fenicsx-beat (or another operator-splitting tissue solver):** `rush_larsen_2` —
-  fenicsx-beat's default since 0.14. Second order matters only together with Strang splitting and a
-  second-order PDE step (θ = 0.5); with Godunov splitting a first-order scheme is enough.
+  fenicsx-beat's default since 0.14. The whole step is second order only together with Strang
+  splitting and a second-order PDE step (θ = 0.5); Godunov splitting stays first order whatever the
+  scheme. A second-order cell scheme can still be much more accurate at the same `dt` under
+  Godunov: in sknm (Godunov only) on its hiPSC sheet, `hybrid_rush_larsen_2` gave a conduction
+  velocity error of −0.14 % at 0.02 ms against −0.70 % for `generalized_rush_larsen`; on its β
+  sheet both were within 0.05 %. Compare at the user's `dt` rather than assuming either way.
+  **Not for a model with a stiff state that is not a gate** (see
+  [below](#stiff-states-that-are-not-gates)).
   **Not for a model with a Markov chain that the automatic detection treats as gates** (ToR-ORd's
   IKr) if it is paced for more than a few beats: the action potential then drifts from beat to beat
   — see [Markov chains](#markov-chains-and-automatic-gating-detection) below.
-- **Robustness first (large `dt`, stiff model, explicit `v` blows up):** `generalized_rush_larsen`.
+- **Robustness first (large `dt`, stiff model, an explicitly stepped state blows up):**
+  `generalized_rush_larsen`.
   It is stable at the largest `dt`, but less accurate at the same `dt`: action-potential peak
   4.6 mV above the reference for TP06 + Land at 0.05 ms (0.5 mV below for `rush_larsen_2`), 4 mV
   above for ToR-ORd, 8 mV above for ORdmm_Land at 0.1 ms. It exponentiates every state separately,
@@ -44,6 +51,31 @@ https://finsberg.github.io/gotranx/examples/second-order-rush-larsen/main.html (
   stepper's times, for comparison). **Set `max_step`** to at most half the
   stimulus duration (and ≤ 0.25 ms for detailed models): otherwise the adaptive solver can step over
   a 1 ms stimulus and the cell never fires. Too slow for tissue, ideal for checking a scheme.
+
+## Stiff states that are not gates
+
+`rush_larsen_2` exponentiates only the states the automatic detection treats as gates, and steps
+every other state with an explicit Runge–Kutta step. A stiff state among those, typically calcium
+in a small compartment, makes it blow up at a `dt` where `generalized_rush_larsen` is fine. sknm's
+hiPSC model (`base_model_IM`): `rush_larsen_2` gives NaN in `csl` (subsarcolemmal calcium) and the
+membrane potential within the first milliseconds at every `dt` from 0.01 to 0.04 ms, and is
+stable only at 0.005 ms. The fix is `hybrid_rush_larsen_2` with the detected gating states plus
+the stiff one:
+
+```python
+import gotranx
+from gotranx.linearization import gating_states
+
+ode = gotranx.load_ode("base_model_IM.ode")
+stiff = [*gating_states(ode), "csl"]
+code = gotranx.cli.gotran2py.get_code(
+    ode, scheme=[gotranx.schemes.Scheme.hybrid_rush_larsen_2], stiff_states=stiff
+)
+```
+
+That was stable to 0.04 ms and the most accurate of the three at 0.02 ms. To find the culprit in
+another model, step one cell with `rush_larsen_2` at the planned `dt` and print the first state
+that is not finite.
 
 ## Markov chains and automatic gating detection
 

@@ -58,6 +58,18 @@ physical. Each chain state gets its own exponential update, which does not keep 
 beats). Check APD90 and the sum over 50+ beats ([schemes.md](schemes.md)).
 <!-- verified: ToRORd_dynCl_mid, 200 beats of generated C at several dt, for rush_larsen_2, generalized_rush_larsen and hybrid_rush_larsen_2 -->
 
+## `rush_larsen_2` NaN where `generalized_rush_larsen` is fine
+
+**What happens:** NaN within the first milliseconds with `rush_larsen_2`, at a `dt` where
+`generalized_rush_larsen` runs.
+**Why:** `rush_larsen_2` steps every state the automatic detection does not treat as a gate with an
+explicit Runge–Kutta step. A stiff one (small-compartment calcium) is then unstable. sknm's hiPSC
+model: `csl` and the membrane potential go non-finite at every `dt` from 0.01 to 0.04 ms.
+**Do instead:** step one cell and find the first non-finite state; use `hybrid_rush_larsen_2` with
+the detected gating states plus that state ([schemes.md](schemes.md#stiff-states-that-are-not-gates)),
+or `generalized_rush_larsen`.
+<!-- verified: sknm base_model_IM.ode, gotranx 2.11: single cell first non-finite at t = 0.16 ms (dt 0.02) and 2.5 ms (dt 0.01), states csl and V_m; stable at 0.005 ms; sknm 40x40 SKNM sheet: hybrid_rush_larsen_2 with gating_states + csl stable at 0.04/0.02/0.01 ms, velocity errors -0.51/-0.14/-0.05 % against rush_larsen_2 at 0.001 ms; generalized_rush_larsen -1.62/-0.70/-0.42 % -->
+
 ## `hybrid_rush_larsen_2` NaN after leaving states out
 
 **What happens:** NaN within the first beat after removing states (e.g. a Markov chain) from the

@@ -74,7 +74,8 @@ problem before proposing fixes. Topics, in order:
    docs say otherwise. See [targets.md](targets.md).
 4. **Time stepping** — a generated one-step scheme with a fixed `dt`, or only the right-hand side for
    an adaptive solver (scipy `solve_ivp` with BDF/LSODA, Julia's solvers). For a scheme: how
-   accurate (first or second order — second order pays off only with Strang splitting downstream),
+   accurate (first or second order: only Strang splitting downstream makes the whole step second
+   order, but a second-order scheme can be more accurate under Godunov too),
    which `dt` they plan, and how long they pace (a few beats, or many beats to a steady state: errors
    that grow every beat matter only then). See [schemes.md](schemes.md).
 5. **Downstream details** — where the stimulus is applied (the model's own stimulus, or the tissue
@@ -88,7 +89,8 @@ problem before proposing fixes. Topics, in order:
 
 Present **2–3 approaches with trade-offs and a recommendation**. Typical axes:
 
-- **Scheme**: `rush_larsen_2` (second order, gating states exponential; fenicsx-beat's default) vs
+- **Scheme**: `rush_larsen_2` (second order, gating states exponential, the other states explicit,
+  so a stiff non-gate state such as small-compartment calcium can blow up; fenicsx-beat's default) vs
   `generalized_rush_larsen` (every state exponential, most robust at large `dt`, less accurate at
   the same `dt`) vs `explicit_euler` (cheapest per step, needs a small `dt`) vs right-hand side + an
   adaptive stiff solver (reference quality, slow, not for tissue). **A model with a Markov chain

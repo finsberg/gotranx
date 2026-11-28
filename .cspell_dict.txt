@@ -118,6 +118,7 @@ jupytext
 kernelspec
 kmcmdn
 Kristian
+Kutta
 lalr
 lambdified
 lambdify
@@ -208,6 +209,7 @@ rhoz
 Rodas
 rosenbrock
 rtol
+Runge
 scalarparam
 schaeffer
 scipy
@@ -228,6 +230,7 @@ stpd
 Strang
 strcmp
 subexpression
+subsarcolemmal
 summands
 Sundnes
 sympify
