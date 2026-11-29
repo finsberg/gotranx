@@ -37,7 +37,7 @@ Real recipes used by the tests:
    is in s, µM and Pa; O'Hara-Rudy/ToR-ORd in ms and mM.
 5. **One model or two halves?** One composed model is simplest. Split halves are needed when the
    parts are stepped differently (contraction less often), or the contraction part runs elsewhere
-   (e.g. at quadrature points of a mechanics solver in simcardemsx).
+   (e.g. at the quadrature points of a mechanics solver).
 6. **Who provides stretch?** Fixed (`lmbda = 1`, `dLambda = 0`: isometric single cell) or a
    mechanics solver that sets them every step.
 7. **Parameters.** Contraction-model defaults may describe another preparation (Land's defaults are

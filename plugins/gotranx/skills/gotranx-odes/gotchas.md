@@ -20,7 +20,7 @@ Step 4), or pass `-c` with a config file you control, and put the options there.
 **Why:** `rhs(t, states, parameters)` has time first; `<scheme>(states, t, dt, parameters)` has
 states first. `monitor_values(t, states, parameters)` follows `rhs`.
 **Do instead:** call by keyword where possible; when handing a scheme to a solver, check the order it
-expects (fenicsx-beat calls `fun(states=..., t=..., parameters=..., dt=...)` by keyword).
+expects (some call by keyword, e.g. fenicsx-beat: `fun(states=..., t=..., parameters=..., dt=...)`).
 <!-- verified: generated code from ode2py -->
 
 ## The CellML model's own stimulus fires in a tissue simulation
@@ -57,6 +57,19 @@ physical. Each chain state gets its own exponential update, which does not keep 
 `dt` ≤ 0.025 ms, NaN at 0.04 ms), or `rush_larsen_2` at `dt` ≤ 0.01 ms (APD90 +3 ms after 200
 beats). Check APD90 and the sum over 50+ beats ([schemes.md](schemes.md)).
 <!-- verified: ToRORd_dynCl_mid, 200 beats of generated C at several dt, for rush_larsen_2, generalized_rush_larsen and hybrid_rush_larsen_2 -->
+
+## `rush_larsen_2` NaN where `generalized_rush_larsen` is fine
+
+**What happens:** NaN within the first milliseconds with `rush_larsen_2`, at a `dt` where
+`generalized_rush_larsen` runs.
+**Why:** `rush_larsen_2` steps every state the automatic detection does not treat as a gate with an
+explicit midpoint (RK2) step. A stiff one (small-compartment calcium) is then unstable. In a hiPSC
+model, subsarcolemmal calcium `csl` and the membrane potential go non-finite at every `dt` from
+0.01 to 0.04 ms.
+**Do instead:** step one cell and find the first non-finite state; use `hybrid_rush_larsen_2` with
+the detected gating states plus that state ([schemes.md](schemes.md#stiff-states-that-are-not-gates)),
+or `generalized_rush_larsen`.
+<!-- verified: sknm base_model_IM.ode, gotranx 2.11: single cell first non-finite at t = 0.16 ms (dt 0.02) and 2.5 ms (dt 0.01), states csl and V_m; stable at 0.005 ms; sknm 40x40 SKNM sheet: hybrid_rush_larsen_2 with gating_states + csl stable at 0.04/0.02/0.01 ms, velocity errors -0.51/-0.14/-0.05 % against rush_larsen_2 at 0.001 ms; generalized_rush_larsen -1.62/-0.70/-0.42 % -->
 
 ## `hybrid_rush_larsen_2` NaN after leaving states out
 
@@ -112,9 +125,9 @@ further).
 **Do instead:** generate with `--no-remove-singularities` (in Python,
 `gotranx.load_ode(path, remove_singularities=False)`), and tell the user that the expressions at
 the removable poles are then unguarded: numpy only warns there, numba stops, so stay with numpy. A
-tool that loads the `.ode` itself with the defaults stalls the same way: fenicsx-beat's command line
-(`cell.ode_file`) calls `gotranx.load_ode` with the guards on and has no option to turn them off,
-so for such a model generate the code yourself and use fenicsx-beat's Python API.
+downstream tool that loads the `.ode` itself with the defaults stalls the same way and may have no
+option to turn the guards off (fenicsx-beat's command line, `cell.ode_file`, is one): for such a
+model generate the code yourself and hand it to the tool's Python API.
 <!-- verified: courtemanche_1998 from odezoo 0.2, cellml2ode with gotranx 2.11: ode2py killed by a 120 s timeout, ode2py --no-remove-singularities 1.1 s, load_ode with guards killed after about 14 min; fenicsx-beat src/beat/cli/cellmodel.py calls gotranx.load_ode(cell.ode_file) -->
 
 ## "Dropping a guard whose replacement failed its numeric check"

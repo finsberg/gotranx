@@ -228,6 +228,7 @@ stpd
 Strang
 strcmp
 subexpression
+subsarcolemmal
 summands
 Sundnes
 sympify

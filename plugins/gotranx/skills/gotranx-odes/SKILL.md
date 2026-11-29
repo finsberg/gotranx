@@ -1,6 +1,6 @@
 ---
 name: gotranx-odes
-description: Turn cardiac cell models and other ODE systems into code with gotranx — write or convert models (.ode, CellML, odezoo), compose models (e.g. electrophysiology + contraction) with a recipe and glue file, pick a numerical scheme (Rush-Larsen family, explicit Euler) and time step, and generate Python (numpy/numba/JAX), C, C++, CUDA, Julia/CytoZoo, UFL or Markdown. Use when the user wants to simulate a single cell, prepare a cell model for fenicsx-beat, sknm or simcardemsx, convert between CellML and .ode, couple two ODE models, choose a scheme or time step, or debug generated code that blows up or returns NaN.
+description: Turn cardiac cell models and other ODE systems into code with gotranx — write or convert models (.ode, CellML, odezoo), compose models (e.g. electrophysiology + contraction) with a recipe and glue file, pick a numerical scheme (Rush-Larsen family, explicit Euler) and time step, and generate Python (numpy/numba/JAX), C, C++, CUDA, Julia/CytoZoo, UFL or Markdown. Use when the user wants to simulate a single cell, prepare a cell model for a tissue, cell-network or electromechanics solver (e.g. fenicsx-beat, sknm, simcardemsx, or their own), convert between CellML and .ode, couple two ODE models, choose a scheme or time step, or debug generated code that blows up or returns NaN.
 ---
 
 # Generating code from ODE models with gotranx
@@ -14,8 +14,9 @@ step with a chosen scheme, in Python, C, C++, CUDA, Julia, UFL and more. Two way
 - **Python API**: `gotranx.load_ode`, `gotranx.compose`, `gotranx.cli.gotran2py.get_code`. Needed
   for splitting models, generating code inside a simulation script, or anything programmatic.
 
-gotranx does not solve tissue problems: it produces the cell-model code that fenicsx-beat, sknm and
-simcardemsx consume.
+gotranx does not solve tissue problems: it produces the cell-model code that a tissue or network
+solver consumes — fenicsx-beat, sknm and simcardemsx are examples, but the user's solver may be
+another library or their own code. Do not assume one.
 
 Your job: find out what the user really wants, agree on an approach with them, build it, and check
 it before they rely on it. Work through the five steps below in order. Ask **one question at a
@@ -29,7 +30,8 @@ Reference files (read when a step needs them):
 - [models.md](models.md) — where models come from: `.ode` files, CellML, odezoo
 - [composition.md](composition.md) — coupling two or more models (e.g. EP + contraction)
 - [schemes.md](schemes.md) — choosing a scheme and a time step
-- [targets.md](targets.md) — each backend: command, generated API, how to call it
+- [targets.md](targets.md) — each backend: command, generated API, how to call it; handing the
+  code to a downstream solver
 - [gotchas.md](gotchas.md) — configurations that fail, and settings that work better
 
 ## Step 1: Check the environment
@@ -59,9 +61,10 @@ changes the answer — target `dt`, single cell or tissue, which scheme they use
 problem before proposing fixes. Topics, in order:
 
 1. **Goal** — single-cell simulation (action potential, pacing to steady state, drug block);
-   a cell model for a tissue solver (fenicsx-beat, simcardemsx, sknm); many cells on a GPU; a
-   Julia/CytoZoo workflow; documenting a model (Markdown/LaTeX); converting a model between CellML
-   and `.ode`; coupling two models (electrophysiology + contraction, or other parts). The goal
+   a cell model for a tissue, network or electromechanics solver (ask which one: fenicsx-beat, sknm,
+   simcardemsx, another library, their own code); many cells on a GPU; a Julia/CytoZoo workflow;
+   documenting a model (Markdown/LaTeX); converting a model between CellML and `.ode`; coupling two
+   models (electrophysiology + contraction, or other parts). The goal
    decides the backend and whether a scheme is needed at all.
 2. **Model source** — their own `.ode` file; a CellML file or Physiome Model Repository link; a model
    from the odezoo registry; several models to couple. See [models.md](models.md). If they bring
@@ -69,18 +72,21 @@ problem before proposing fixes. Topics, in order:
    [composition.md](composition.md) now (coupling direction, variables that cross, units of each
    part, one model or split halves, who provides stretch).
 3. **Target** — Python (plain numpy, numba, JAX), C (single-cell program or a Python extension),
-   C++, CUDA, Julia / ModelingToolkit / CytoZoo, UFL (inside dolfinx forms), Markdown. If the
-   consumer is fenicsx-beat, sknm or simcardemsx, the target is Python (numpy) unless that package's
-   docs say otherwise. See [targets.md](targets.md).
+   C++, CUDA, Julia / ModelingToolkit / CytoZoo, UFL (inside dolfinx forms), Markdown. For a
+   downstream solver the target is the solver's language (Python numpy for fenicsx-beat, sknm and
+   simcardemsx) unless its docs say otherwise. See [targets.md](targets.md).
 4. **Time stepping** — a generated one-step scheme with a fixed `dt`, or only the right-hand side for
    an adaptive solver (scipy `solve_ivp` with BDF/LSODA, Julia's solvers). For a scheme: how
-   accurate (first or second order — second order pays off only with Strang splitting downstream),
+   accurate (first or second order: only Strang splitting downstream makes the whole step second
+   order, but a second-order scheme can be more accurate under Godunov too),
    which `dt` they plan, and how long they pace (a few beats, or many beats to a steady state: errors
    that grow every beat matter only then). See [schemes.md](schemes.md).
-5. **Downstream details** — where the stimulus is applied (the model's own stimulus, or the tissue
-   solver's), which parameters they will vary (pass them via `init_parameter_values`), which
-   intermediate values they need to read (currents, active tension: monitored values), and whether
-   the model must run vectorized over many cells.
+5. **Downstream details** — for a downstream solver, how it calls the code and how it splits the
+   step (the checklist in [targets.md](targets.md#handing-the-code-to-a-downstream-solver)); where
+   the stimulus is applied (the model's own stimulus, or the tissue solver's), which parameters
+   they will vary (pass them via `init_parameter_values`), which intermediate values they need to
+   read (currents, active tension: monitored values), and whether the model must run vectorized
+   over many cells.
 6. **Validation** — do they have a reference trace (paper figure, another implementation) to compare
    against?
 
@@ -88,7 +94,8 @@ problem before proposing fixes. Topics, in order:
 
 Present **2–3 approaches with trade-offs and a recommendation**. Typical axes:
 
-- **Scheme**: `rush_larsen_2` (second order, gating states exponential; fenicsx-beat's default) vs
+- **Scheme**: `rush_larsen_2` (second order, gating states exponential, the other states explicit,
+  so a stiff non-gate state such as small-compartment calcium can blow up) vs
   `generalized_rush_larsen` (every state exponential, most robust at large `dt`, less accurate at
   the same `dt`) vs `explicit_euler` (cheapest per step, needs a small `dt`) vs right-hand side + an
   adaptive stiff solver (reference quality, slow, not for tissue). **A model with a Markov chain
