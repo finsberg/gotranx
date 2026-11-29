@@ -63,7 +63,7 @@ beats). Check APD90 and the sum over 50+ beats ([schemes.md](schemes.md)).
 **What happens:** NaN within the first milliseconds with `rush_larsen_2`, at a `dt` where
 `generalized_rush_larsen` runs.
 **Why:** `rush_larsen_2` steps every state the automatic detection does not treat as a gate with an
-explicit Runge–Kutta step. A stiff one (small-compartment calcium) is then unstable. sknm's hiPSC
+explicit midpoint (RK2) step. A stiff one (small-compartment calcium) is then unstable. sknm's hiPSC
 model: `csl` and the membrane potential go non-finite at every `dt` from 0.01 to 0.04 ms.
 **Do instead:** step one cell and find the first non-finite state; use `hybrid_rush_larsen_2` with
 the detected gating states plus that state ([schemes.md](schemes.md#stiff-states-that-are-not-gates)),

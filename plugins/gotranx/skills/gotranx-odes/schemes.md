@@ -21,10 +21,9 @@ https://finsberg.github.io/gotranx/examples/second-order-rush-larsen/main.html (
 - **Cell model in fenicsx-beat (or another operator-splitting tissue solver):** `rush_larsen_2` —
   fenicsx-beat's default since 0.14. The whole step is second order only together with Strang
   splitting and a second-order PDE step (θ = 0.5); Godunov splitting stays first order whatever the
-  scheme. A second-order cell scheme can still be much more accurate at the same `dt` under
-  Godunov: in sknm (Godunov only) on its hiPSC sheet, `hybrid_rush_larsen_2` gave a conduction
-  velocity error of −0.14 % at 0.02 ms against −0.70 % for `generalized_rush_larsen`; on its β
-  sheet both were within 0.05 %. Compare at the user's `dt` rather than assuming either way.
+  scheme. **Compare at the user's `dt` rather than assuming either way:** under Godunov a
+  second-order cell scheme can be several times more accurate than a first-order one at the same
+  `dt`, or make no difference ([example](#second-order-under-godunov-splitting)).
   **Not for a model with a stiff state that is not a gate** (see
   [below](#stiff-states-that-are-not-gates)).
   **Not for a model with a Markov chain that the automatic detection treats as gates** (ToR-ORd's
@@ -55,7 +54,7 @@ https://finsberg.github.io/gotranx/examples/second-order-rush-larsen/main.html (
 ## Stiff states that are not gates
 
 `rush_larsen_2` exponentiates only the states the automatic detection treats as gates, and steps
-every other state with an explicit Runge–Kutta step. A stiff state among those, typically calcium
+every other state with an explicit midpoint (RK2) step. A stiff state among those, typically calcium
 in a small compartment, makes it blow up at a `dt` where `generalized_rush_larsen` is fine. sknm's
 hiPSC model (`base_model_IM`): `rush_larsen_2` gives NaN in `csl` (subsarcolemmal calcium) and the
 membrane potential within the first milliseconds at every `dt` from 0.01 to 0.04 ms, and is
@@ -73,9 +72,25 @@ code = gotranx.cli.gotran2py.get_code(
 )
 ```
 
-That was stable to 0.04 ms and the most accurate of the three at 0.02 ms. To find the culprit in
-another model, step one cell with `rush_larsen_2` at the planned `dt` and print the first state
-that is not finite.
+That was stable to 0.04 ms. On the command line, print the gating states first and pass one
+`--stiff-states` per state (`tail` drops gotranx's log lines):
+
+```bash
+flags=$(python -c "import gotranx; from gotranx.linearization import gating_states; print(' '.join('--stiff-states ' + s for s in gating_states(gotranx.load_ode('base_model_IM.ode'))))" | tail -n 1)
+gotranx ode2py base_model_IM.ode --scheme hybrid_rush_larsen_2 $flags --stiff-states csl -o model.py
+```
+
+To find the culprit in another model, step one cell with `rush_larsen_2` at the planned `dt` and
+print the first state that is not finite.
+
+### Second order under Godunov splitting
+
+Godunov splitting keeps the whole step first order, but the cell scheme's error can still
+dominate. With the model above in a 40 × 40 sheet in sknm (Godunov splitting only), against
+`rush_larsen_2` at 0.001 ms, the conduction velocity error at 0.02 ms was −0.14 % for
+`hybrid_rush_larsen_2` (gating states + `csl`) and −0.70 % for `generalized_rush_larsen`;
+`rush_larsen_2` itself gives NaN at that `dt`. On sknm's β-cell sheet both schemes were within
+0.05 %. So run the candidates at the user's `dt` and compare the quantity they care about.
 
 ## Markov chains and automatic gating detection
 
