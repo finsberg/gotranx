@@ -9,8 +9,7 @@ python -m pip install "gotranx[formatters]"   # adds clang-format for nicely for
 
 It brings sympy, myokit (CellML import/export), pint, lark, black and the CLI dependencies. No
 compiler is needed to *generate* code. Recommend a virtual environment or conda environment the user
-already uses for their simulations, so the downstream solver (fenicsx-beat, sknm, simcardemsx) sees
-the same gotranx.
+already uses for their simulations, so the downstream solver sees the same gotranx.
 
 What each backend needs to *run* the generated code (check only what the plan uses):
 

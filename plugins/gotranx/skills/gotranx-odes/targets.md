@@ -57,19 +57,8 @@ https://finsberg.github.io/gotranx/examples/run-python/main_numba.html (source:
 
 **JAX:** `gotranx ode2py model.ode --backend jax ...`.
 
-### Consumers
-
-- **fenicsx-beat**: `exec` the code from `get_code` into a dict (or import the generated file) and
-  pass the scheme function as `fun=` to beat's ODE solver (`beat.odesolver.DolfinODESolver`, with
-  `init_states=`, `parameters=`, `num_states=`, and `v_index=` the index of the membrane potential,
-  `model.state_index("v")`); beat calls it by keyword: `fun(states=..., t=..., parameters=..., dt=...)`.
-  Set the model's own stimulus amplitude to 0 when beat's PDE stimulates. beat also has a C backend
-  that runs gotranx itself. Check the signature in the installed beat; for the rest use the
-  beat-simulation skill, or https://finsberg.github.io/fenicsx-beat.
-- **sknm**: wraps a generated numpy module (`sknm.membrane.from_gotranx(module, v_name=...)`); use
-  the sknm-simulation skill, or https://github.com/ComputationalPhysiology/sknm.
-- **simcardemsx**: composed EP + contraction models; use the simcardemsx-simulation skill, or
-  https://computationalphysiology.github.io/simcardemsx.
+**Handing the module to a tissue or network solver:** see
+[Handing the code to a downstream solver](#handing-the-code-to-a-downstream-solver) below.
 
 ## C — `gotranx ode2c`
 
@@ -137,3 +126,44 @@ gotranx ode2md model.ode -o model.md
 ```
 
 Equations and parameter tables for documentation.
+
+## Handing the code to a downstream solver
+
+Whatever the solver is (fenicsx-beat, sknm, simcardemsx, another library, or the user's own code,
+in Python or another language), settle these from its documentation or source, or ask the user,
+before generating:
+
+1. **Language and backend.** A Python solver takes the numpy module (numba with `--shape single` if
+   it loops over cells in compiled code); a C, C++, CUDA or Julia solver takes that backend.
+2. **Which function, which argument order.** Most solvers take the scheme function; does it call
+   positionally (`states, t, dt, parameters`) or by keyword? A solver that integrates itself takes
+   `rhs`, which has `t` first ([gotchas.md](gotchas.md)).
+3. **Array layout.** The generated numpy code is state-major, `(num_states, n_cells)`; check
+   whether the solver expects that, cell-major arrays, or one cell per call.
+4. **Membrane potential.** The solver needs its index or name; look it up in the generated module
+   (`model.state_index(...)`) and pass it explicitly, never rely on a default `v`
+   ([models.md](models.md)).
+5. **Stimulus.** If the solver stimulates the tissue, set the model's own stimulus amplitude to 0
+   ([gotchas.md](gotchas.md)).
+6. **Parameters and outputs.** Which parameters vary per cell or per run (arrays from
+   `init_parameter_values`), and which monitored values the solver reads (`monitor_values`,
+   `monitor_index`).
+7. **Splitting and `dt`.** Godunov or Strang splitting, and the solver's `dt`: they drive the
+   scheme choice ([schemes.md](schemes.md)).
+
+Three solvers filled in, as examples. Their names are not checked against their releases here:
+confirm them in the installed version (`inspect.signature`, its docs) or with its own skill.
+
+- **fenicsx-beat** (Python, calls by keyword): `exec` the code from `get_code` into a dict (or
+  import the generated file) and pass the scheme function as `fun=` to
+  `beat.odesolver.DolfinODESolver`, with `init_states=`, `parameters=`, `num_states=` and
+  `v_index=`; beat calls `fun(states=..., t=..., parameters=..., dt=...)`. beat also has a C
+  backend that runs gotranx itself. More: the beat-simulation skill, or
+  https://finsberg.github.io/fenicsx-beat.
+- **sknm** (Python, cell networks, Godunov splitting): wraps a generated numpy module
+  (`sknm.membrane.from_gotranx(module, v_name=...)`). More: the sknm-simulation skill, or
+  https://github.com/ComputationalPhysiology/sknm.
+- **simcardemsx** (Python, electromechanics): takes composed EP + contraction models, as split
+  halves when the contraction part runs at the mechanics solver's quadrature points
+  ([composition.md](composition.md)). More: the simcardemsx-simulation skill, or
+  https://computationalphysiology.github.io/simcardemsx.

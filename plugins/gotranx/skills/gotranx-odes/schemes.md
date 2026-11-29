@@ -18,8 +18,8 @@ https://finsberg.github.io/gotranx/examples/second-order-rush-larsen/main.html (
 
 ## How to choose
 
-- **Cell model in fenicsx-beat (or another operator-splitting tissue solver):** `rush_larsen_2` —
-  fenicsx-beat's default since 0.14. The whole step is second order only together with Strang
+- **Cell model in an operator-splitting tissue or network solver:** `rush_larsen_2` (fenicsx-beat's
+  default since 0.14, for example). The whole step is second order only together with Strang
   splitting and a second-order PDE step (θ = 0.5); Godunov splitting stays first order whatever the
   scheme. **Compare at the user's `dt` rather than assuming either way:** under Godunov a
   second-order cell scheme can be several times more accurate than a first-order one at the same
@@ -54,12 +54,12 @@ https://finsberg.github.io/gotranx/examples/second-order-rush-larsen/main.html (
 ## Stiff states that are not gates
 
 `rush_larsen_2` exponentiates only the states the automatic detection treats as gates, and steps
-every other state with an explicit midpoint (RK2) step. A stiff state among those, typically calcium
-in a small compartment, makes it blow up at a `dt` where `generalized_rush_larsen` is fine. sknm's
-hiPSC model (`base_model_IM`): `rush_larsen_2` gives NaN in `csl` (subsarcolemmal calcium) and the
-membrane potential within the first milliseconds at every `dt` from 0.01 to 0.04 ms, and is
-stable only at 0.005 ms. The fix is `hybrid_rush_larsen_2` with the detected gating states plus
-the stiff one:
+every other state with an explicit midpoint (RK2) step. A stiff state among those, typically
+calcium in a small compartment, makes it blow up at a `dt` where `generalized_rush_larsen` is fine.
+In a hiPSC model (`base_model_IM` from sknm), `rush_larsen_2` gives NaN in `csl` (subsarcolemmal
+calcium) and the membrane potential within the first milliseconds at every `dt` from 0.01 to
+0.04 ms, and is stable only at 0.005 ms. The fix is `hybrid_rush_larsen_2` with the detected
+gating states plus the stiff one:
 
 ```python
 import gotranx
@@ -86,10 +86,10 @@ print the first state that is not finite.
 ### Second order under Godunov splitting
 
 Godunov splitting keeps the whole step first order, but the cell scheme's error can still
-dominate. With the model above in a 40 × 40 sheet in sknm (Godunov splitting only), against
-`rush_larsen_2` at 0.001 ms, the conduction velocity error at 0.02 ms was −0.14 % for
+dominate. With the model above in a 40 × 40 cell-network sheet (sknm, Godunov splitting only),
+against `rush_larsen_2` at 0.001 ms, the conduction velocity error at 0.02 ms was −0.14 % for
 `hybrid_rush_larsen_2` (gating states + `csl`) and −0.70 % for `generalized_rush_larsen`;
-`rush_larsen_2` itself gives NaN at that `dt`. On sknm's β-cell sheet both schemes were within
+`rush_larsen_2` itself gives NaN at that `dt`. On a β-cell network sheet both schemes were within
 0.05 %. So run the candidates at the user's `dt` and compare the quantity they care about.
 
 ## Markov chains and automatic gating detection
@@ -147,8 +147,8 @@ or track the sum of the candidates over 50 beats.
 
 ## Choosing `dt`
 
-1. Start from what the consumer uses (fenicsx-beat demos: 0.05 ms with `rush_larsen_2`; detailed
-   models often need ≤ 0.05 ms around the upstroke).
+1. Start from what the downstream solver uses or documents (fenicsx-beat's demos, for example,
+   use 0.05 ms with `rush_larsen_2`; detailed models often need ≤ 0.05 ms around the upstroke).
 2. Run one beat at `dt`, `dt/2` and `dt/4` (or against the BDF reference above) and compare what the
    user cares about — action-potential duration (APD90), peak, upstroke time, calcium peak. The
    first-order schemes should halve the error when `dt` halves, the `_2` schemes quarter it. If not,
