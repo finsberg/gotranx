@@ -33,7 +33,7 @@ repos:
         args: ["--config-file", "pyproject.toml"]
 
   - repo: https://github.com/streetsidesoftware/cspell-cli
-    rev: v10.4.1
+    rev: v10.5.0
     hooks:
       - id: cspell
         files: src/|docs/(.+).md|tests|README.md|examples/(.+).py|plugins/(.+).md
