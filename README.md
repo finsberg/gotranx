@@ -1,4 +1,4 @@
-![_](https://raw.githubusercontent.com/finsberg/gotranx/main/docs/_static/logo.png)
+
 
 [![pre-commit](https://github.com/finsberg/gotranx/actions/workflows/pre-commit.yml/badge.svg)](https://github.com/finsberg/gotranx/actions/workflows/pre-commit.yml)
 [![CI](https://github.com/finsberg/gotranx/actions/workflows/main.yml/badge.svg)](https://github.com/finsberg/gotranx/actions/workflows/main.yml)
@@ -15,6 +15,8 @@
 
 
 `gotranx` makes it also possible generate code from `e.g` [CellML models](https://models.physiomeproject.org/cellml) using conversion tools from [`myokit`](https://github.com/myokit/myokit).
+
+<img width="800" height="500" alt="gotranx" src="https://github.com/user-attachments/assets/17456ea0-a171-4caa-9af2-3c9e977c6f7f" />
 
 - Source code: https://github.com/finsberg/gotranx
 - Documentation: https://finsberg.github.io/gotranx/
