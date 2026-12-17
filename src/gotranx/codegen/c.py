@@ -39,6 +39,16 @@ def get_formatter(format: Format) -> typing.Callable[[str], str]:
         raise ValueError(f"Unknown format: {format}")
 
 
+def _is_integer_division(expr: sympy.Expr) -> bool:
+    """True if `expr` is built from integers only and contains a division."""
+    if not all(isinstance(atom, sympy.Rational) for atom in expr.atoms()):
+        return False
+    return any(
+        isinstance(node, sympy.Pow) and node.exp.is_negative
+        for node in sympy.preorder_traversal(expr)
+    )
+
+
 def bool_to_int(expr: str) -> str:
     return expr.replace("false", "0").replace("true", "1")
 
@@ -50,6 +60,17 @@ class GotranCCodePrinter(C99CodePrinter):
 
     def _print_Float(self, flt):
         return self._print(str(float(flt)))
+
+    def _print_Mul(self, expr, **kwargs):
+        # The parser keeps expressions unevaluated, so `1/3` in an .ode file becomes
+        # Mul(1, Pow(3, -1)), which the C printer writes as `1/3`: an integer division
+        # in C (0). A division of integers only is evaluated to a Rational first,
+        # which is printed as a floating-point division (`1.0/3.0`).
+        if _is_integer_division(expr):
+            evaluated = expr.doit()
+            if evaluated != expr:
+                return self._print(evaluated)
+        return super()._print_Mul(expr, **kwargs)
 
     def _print_Piecewise(self, expr):
         if isinstance(expr.args[0][0], Assignment):
