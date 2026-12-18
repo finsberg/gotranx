@@ -6,6 +6,7 @@ import pytest
 from gotranx.schemes import get_scheme
 from gotranx import templates
 from gotranx.codegen import CCodeGenerator
+from gotranx.codegen.c import GotranCCodePrinter
 from gotranx.codegen import CFormat
 from gotranx.codegen import RHSArgument
 from gotranx.ode import make_ode
@@ -646,3 +647,23 @@ def test_c_subclass_class_attributes_still_override_the_derived_strings(ode):
     assert codegen.missing_variables_argument == "const float *missing_variables"
     assert "const float x = states[0];" in codegen.rhs()
     assert CCodeGenerator.variable_prefix == "const double "
+
+
+@pytest.mark.parametrize(
+    "expr, expected",
+    [
+        ("1/3", "1.0/3.0"),
+        ("14/11*x", "(14.0/11.0)*x"),
+        ("1/(2 + 3)", "1.0/5.0"),
+        ("x**(1/2)", "pow(x, 1.0/2.0)"),
+        ("2**(1/2)", "pow(2, 1.0/2.0)"),
+        ("x/3", "x/3"),
+        ("2*3", "2*3"),
+    ],
+)
+def test_c_integer_division_is_floating_point(parser, trans, expr, expected):
+    # The .ode `1/3` must not become the C integer division `1/3` (= 0)
+    tree = parser.parse(f"states(x=1)\ny = {expr}\ndx_dt = y")
+    ode = make_ode(*trans.transform(tree), name="division")
+    (y,) = [i for i in ode.intermediates if i.name == "y"]
+    assert GotranCCodePrinter().doprint(y.expr) == expected
