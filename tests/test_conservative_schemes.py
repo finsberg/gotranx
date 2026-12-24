@@ -113,21 +113,35 @@ def test_stiff_chain_is_bounded_and_positive_order_1(chain, dt):
         assert np.all(y[index] >= -1e-14) and np.all(y[index] <= 1 + 1e-14)
 
 
-def test_order_1(chain):
-    # The rates scaled by 0.01 (1e-5 to 10 per ms): the order is only seen once
-    # dt*|shared rate| is small. At full stiffness, dt*|rate| = 40 to 5 on this grid,
-    # every member moves by about f/|rate|, and the error is O(1). Measured orders at
-    # k = 0.01: 0.94, 0.97, 0.98.
-    ns = _model(chain, Scheme.conservative_rush_larsen)
-    y0, p, T = ns["init_state_values"](), ns["init_parameter_values"](), 5.0
-    p[ns["parameter_index"]("k")] = 0.01
+def _errors(ns, scheme, dts, k=1.0, T=5.0):
+    y0, p = ns["init_state_values"](), ns["init_parameter_values"]()
+    p[ns["parameter_index"]("k")] = k
     reference = _reference(ns["rhs"], y0, p, T)
     index = _chain_index(ns)
-    errors = [
-        np.max(np.abs(_run(ns["conservative_rush_larsen"], y0, p, T, dt) - reference)[index])
-        for dt in [0.02, 0.01, 0.005, 0.0025]
-    ]
+    return [np.max(np.abs(_run(ns[scheme], y0, p, T, dt) - reference)[index]) for dt in dts]
+
+
+def test_order_1(chain):
+    ns = _model(chain, Scheme.conservative_rush_larsen)
+    errors = _errors(ns, "conservative_rush_larsen", [0.04, 0.02, 0.01, 0.005])
     assert np.all(_rates(errors) >= 0.9), errors
+
+
+def test_as_accurate_as_rush_larsen_order_1(chain):
+    ns = _model(chain, Scheme.conservative_rush_larsen)
+    control = _model(chain, Scheme.rush_larsen)
+    (error,) = _errors(ns, "conservative_rush_larsen", [0.01])
+    (rl_error,) = _errors(control, "rush_larsen", [0.01])
+    assert error <= 1.5 * rl_error, (error, rl_error)
+
+
+def test_all_zero_group_is_left_alone(chain):
+    ns = _model(chain, Scheme.conservative_rush_larsen)
+    y, p = np.zeros_like(ns["init_state_values"]()), ns["init_parameter_values"]()
+    y[ns["state_index"]("x")] = 0.5
+    y_next = ns["conservative_rush_larsen"](y, 0.0, 0.1, p)
+    assert np.all(np.isfinite(y_next))
+    assert np.all(y_next[_chain_index(ns)] == 0.0)
 
 
 def test_vanishing_rates_are_the_identity(chain):
@@ -140,9 +154,9 @@ def test_vanishing_rates_are_the_identity(chain):
     assert np.array_equal(y_next[index], y[index])
 
 
-def test_rate_name_does_not_collide():
+def test_generated_names_do_not_collide():
     text = (ODEFILES / "markov_chain.ode").read_text()
-    text = text.replace("tau_x=5.0)", "tau_x=5.0, _conservation_rate_0=2.0)")
+    text = text.replace("tau_x=5.0)", "tau_x=5.0, _conservation_factor_0=2.0)")
     ns = _model(gotranx.load.ode_from_string(text), Scheme.conservative_rush_larsen)
     drift, _ = _max_drift(ns, "conservative_rush_larsen", 0.01, 100, every=1)
     assert drift <= 1e-12

@@ -265,6 +265,61 @@ def _linearization_plan(
     return {name: ([], expr) for name, expr in items}
 
 
+class _Rescaling:
+    """Rescale each conservation group to its sum at the start of the step.
+
+    A member's final update is written to a local ``<state>_unscaled``
+    instead of its target. Once the group's last member has been updated, the
+    two sums, the factor and the members' rescaled targets are emitted. This is
+    safe because a final update writes only its own target, which no later
+    expression reads.
+    """
+
+    def __init__(self, groups: typing.Sequence[typing.Sequence[str]], names: "_NameAllocator"):
+        self.group_of = {name: k for k, group in enumerate(groups) for name in group}
+        self.size = [len(group) for group in groups]
+        self.names = names
+        self.pending: list[list[tuple[sympy.Symbol, sympy.Symbol, sympy.Expr]]] = [
+            [] for _ in groups
+        ]
+
+    def target(
+        self, state: sympy.Symbol, state_name: str, final: sympy.Symbol | sympy.Expr
+    ) -> tuple[sympy.Symbol | sympy.Expr, bool]:
+        """Where a state's final update goes, and whether that is a new local."""
+        k = self.group_of.get(state_name)
+        if k is None:
+            return final, False
+        local = self.names(state_name + "_unscaled")
+        self.pending[k].append((state, local, final))
+        return local, True
+
+    def done(self, state_name: str, printer: printer_func) -> list[str]:
+        """The rescaling lines, once ``state_name`` is its group's last member."""
+        k = self.group_of.get(state_name)
+        if k is None or len(self.pending[k]) < self.size[k]:
+            return []
+        total = self.names(f"_conservation_sum_{k}")
+        unscaled = self.names(f"_conservation_unscaled_sum_{k}")
+        factor = self.names(f"_conservation_factor_{k}")
+        members = self.pending[k]
+        eqs = [
+            printer(
+                total, sympy.Add(*(state for state, _, _ in members)), use_variable_prefix=True
+            ),
+            printer(
+                unscaled, sympy.Add(*(local for _, local, _ in members)), use_variable_prefix=True
+            ),
+            printer(
+                factor,
+                sympytools.Conditional(abs(unscaled) > 0, total / unscaled, sympy.Integer(1)),
+                use_variable_prefix=True,
+            ),
+        ]
+        eqs.extend(printer(final, local * factor) for _, local, final in members)
+        return eqs
+
+
 class _NameAllocator:
     """Hand out identifiers that collide with nothing in the model, nor with
     anything handed out before (``V_mid`` taken -> ``V_mid_1``)."""
@@ -282,43 +337,6 @@ class _NameAllocator:
             name = f"{base}_{k}"
         self.used.add(name)
         return sympy.Symbol(name, real=True)
-
-
-def _linearized_lines(
-    *,
-    linearized: sympy.Symbol,
-    expr_diff: sympy.Expr,
-    replacements: list[tuple[sympy.Symbol, sympy.Expr]],
-    printer: printer_func,
-) -> list[str]:
-    """The CSE temporaries and the assignment of ``linearized``."""
-    eqs = [printer(symbol, sub_expr, use_variable_prefix=True) for symbol, sub_expr in replacements]
-    eqs.append(printer(linearized, expr_diff, use_variable_prefix=True))
-    return eqs
-
-
-def _update_line(
-    *,
-    base: sympy.Expr,
-    rate: sympy.Expr,
-    linearized: sympy.Symbol,
-    expr_diff: sympy.Expr,
-    dt: sympy.Expr,
-    target: sympy.Symbol | sympy.Expr,
-    printer: printer_func,
-    delta: float,
-    declare_target: bool = False,
-) -> str:
-    """The update ``target = base + rate * (exp(linearized*dt) - 1)/linearized``,
-    guarded where ``expr_diff`` (the expression ``linearized`` holds) could be zero."""
-    need_zero_div_check = not fraction_numerator_is_nonzero(expr_diff)
-    if not need_zero_div_check:
-        logger.debug(f"{linearized.name} cannot be zero. Skipping zero division check")
-
-    RL_term = rate / linearized * (sympy.exp(linearized * dt) - 1)
-    if need_zero_div_check:
-        RL_term = sympytools.Conditional(abs(linearized) > delta, RL_term, dt * rate)
-    return printer(target, base + RL_term, use_variable_prefix=declare_target)
 
 
 def _exponential_update(
@@ -347,60 +365,18 @@ def _exponential_update(
     temporary is conservatively guarded. That is an accepted cost of
     factoring first, not a bug.
     """
-    eqs = _linearized_lines(
-        linearized=linearized, expr_diff=expr_diff, replacements=replacements, printer=printer
-    )
-    eqs.append(
-        _update_line(
-            base=base,
-            rate=rate,
-            linearized=linearized,
-            expr_diff=expr_diff,
-            dt=dt,
-            target=target,
-            printer=printer,
-            delta=delta,
-            declare_target=declare_target,
-        )
-    )
+    eqs = [printer(symbol, sub_expr, use_variable_prefix=True) for symbol, sub_expr in replacements]
+    eqs.append(printer(linearized, expr_diff, use_variable_prefix=True))
+
+    need_zero_div_check = not fraction_numerator_is_nonzero(expr_diff)
+    if not need_zero_div_check:
+        logger.debug(f"{linearized.name} cannot be zero. Skipping zero division check")
+
+    RL_term = rate / linearized * (sympy.exp(linearized * dt) - 1)
+    if need_zero_div_check:
+        RL_term = sympytools.Conditional(abs(linearized) > delta, RL_term, dt * rate)
+    eqs.append(printer(target, base + RL_term, use_variable_prefix=declare_target))
     return eqs
-
-
-class _SharedRates:
-    """The deferred updates of the conservation groups' members.
-
-    A member's linearized entry is emitted where it always is, but its update
-    waits until every member of its group has emitted one. Then the group's
-    shared rate, the smallest of those entries, is emitted, followed by every
-    member's update with that rate. Deferring is safe because an update only
-    writes its own target, which no later derivative reads.
-    """
-
-    def __init__(self, groups, names: _NameAllocator, suffix: str = "") -> None:
-        self.group_of = {name: k for k, group in enumerate(groups) for name in group}
-        self.size = [len(group) for group in groups]
-        self.rates = [names(f"_conservation_rate_{k}{suffix}") for k in range(len(groups))]
-        self.pending: list[list[tuple[sympy.Symbol, dict]]] = [[] for _ in groups]
-
-    def __contains__(self, state_name: str) -> bool:
-        return state_name in self.group_of
-
-    def add(
-        self, state_name: str, linearized: sympy.Symbol, update: dict, printer: printer_func
-    ) -> list[str]:
-        """Record a member's linearized entry and the keyword arguments of its
-        ``_update_line`` (all but ``linearized`` and ``expr_diff``); return the
-        group's lines once it is complete."""
-        k = self.group_of[state_name]
-        self.pending[k].append((linearized, update))
-        if len(self.pending[k]) < self.size[k]:
-            return []
-        rate = self.rates[k]
-        shared = sympy.Min(*(entry for entry, _ in self.pending[k]), evaluate=False)
-        eqs = [printer(rate, shared, use_variable_prefix=True)]
-        for _, kwargs in self.pending[k]:
-            eqs.append(_update_line(linearized=rate, expr_diff=shared, printer=printer, **kwargs))
-        return eqs
 
 
 def _rush_larsen_scheme(
@@ -421,9 +397,8 @@ def _rush_larsen_scheme(
     diagonal Jacobian entry) get the exponential update, all others the
     ``a -> 0`` limit (forward Euler at order 1, explicit midpoint at order 2).
 
-    The members of each of ``groups`` (conservation groups) get the
-    exponential update with one shared rate, the smallest of their diagonal
-    Jacobian entries, whether or not their own entry is zero.
+    The step's result for the members of each of ``groups`` (conservation
+    groups) is rescaled to the group's sum at the start of the step.
     """
     if order not in (1, 2):
         raise ValueError(f"order must be 1 or 2, got {order}")
@@ -431,12 +406,8 @@ def _rush_larsen_scheme(
     assignments = ode.sorted_assignments(remove_unused=remove_unused)
     taken = _taken_names(ode)
     derivatives = [x for x in assignments if isinstance(x, atoms.StateDerivative)]
-    members = {name for group in groups for name in group}
     to_linearize = [
-        x
-        for x in derivatives
-        if x.state.name in members
-        or (x.state.name in linearize and not jacobian[x.state.name].is_zero)
+        x for x in derivatives if x.state.name in linearize and not jacobian[x.state.name].is_zero
     ]
     linearized_names = {x.name for x in to_linearize}
     plan = _linearization_plan([(x.name, jacobian[x.state.name]) for x in to_linearize], taken, cse)
@@ -450,39 +421,22 @@ def _rush_larsen_scheme(
     names = _NameAllocator(taken)
     names.reserve(x.name + "_linearized" for x in to_linearize)
     names.reserve(s.name for replacements, _ in plan.values() for s, _ in replacements)
+    rescaling = _Rescaling(groups, names)
     if order == 2:
         midpoint = {x.state.symbol: names(x.state.name + "_mid") for x in derivatives}
         stage1_dt = dt / 2
         target = {x.name: midpoint[x.state.symbol] for x in derivatives}
         declare = True
-    shared = _SharedRates(groups, names)
 
     eqs = []
     for x in assignments:
         eqs.append(printer(x.symbol, x.expr, use_variable_prefix=True))
         if not isinstance(x, atoms.StateDerivative):
             continue
-        if x.state.name in shared:
-            replacements, reduced = plan[x.name]
-            linearized = sympy.Symbol(x.name + "_linearized")
-            eqs.extend(
-                _linearized_lines(
-                    linearized=linearized,
-                    expr_diff=reduced,
-                    replacements=replacements,
-                    printer=printer,
-                )
-            )
-            update = dict(
-                base=x.state.symbol,
-                rate=x.symbol,
-                dt=stage1_dt,
-                target=target[x.name],
-                delta=delta,
-                declare_target=declare,
-            )
-            eqs.extend(shared.add(x.state.name, linearized, update, printer))
-        elif x.name in linearized_names:
+        final, local = target[x.name], False
+        if order == 1:
+            final, local = rescaling.target(x.state.symbol, x.state.name, final)
+        if x.name in linearized_names:
             replacements, reduced = plan[x.name]
             eqs.extend(
                 _exponential_update(
@@ -492,21 +446,23 @@ def _rush_larsen_scheme(
                     expr_diff=reduced,
                     replacements=replacements,
                     dt=stage1_dt,
-                    target=target[x.name],
+                    target=final,
                     printer=printer,
                     delta=delta,
-                    declare_target=declare,
+                    declare_target=declare or local,
                 )
             )
         else:
             logger.debug(f"{x.state.name} is not linearized; using the a -> 0 limit")
             eqs.append(
                 printer(
-                    target[x.name],
+                    final,
                     x.state.symbol + stage1_dt * x.symbol,
-                    use_variable_prefix=declare,
+                    use_variable_prefix=declare or local,
                 )
             )
+        if order == 1:
+            eqs.extend(rescaling.done(x.state.name, printer))
     if order == 1:
         return eqs
 
@@ -535,6 +491,7 @@ def _rush_larsen_scheme(
         if not isinstance(x, atoms.StateDerivative):
             continue
         y = x.state.symbol
+        final, local = rescaling.target(y, x.state.name, values[i])
         if x.name in linearized_names:
             replacements, reduced = plan2[stage2_symbol.name]
             a_mid = linearized2[x.name]
@@ -546,13 +503,15 @@ def _rush_larsen_scheme(
                     expr_diff=reduced,
                     replacements=replacements,
                     dt=dt,
-                    target=values[i],
+                    target=final,
                     printer=printer,
                     delta=delta,
+                    declare_target=local,
                 )
             )
         else:
-            eqs.append(printer(values[i], y + dt * stage2_symbol))
+            eqs.append(printer(final, y + dt * stage2_symbol, use_variable_prefix=local))
+        eqs.extend(rescaling.done(x.state.name, printer))
         i += 1
     return eqs
 
