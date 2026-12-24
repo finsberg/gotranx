@@ -1,6 +1,6 @@
-"""The shared-rate (conservative) Rush-Larsen schemes (finsberg/gotranx#322): each
-conservation group is updated with one rate, the smallest diagonal Jacobian entry of
-its members, so the group's sum is conserved exactly."""
+"""The conservative Rush-Larsen schemes (finsberg/gotranx#322): the rush_larsen or
+rush_larsen_2 step, with each conservation group rescaled to its sum at the start of
+the step, so the group's sum is conserved exactly."""
 
 from __future__ import annotations
 
