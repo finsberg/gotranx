@@ -64,6 +64,7 @@ class Scheme(str, Enum):
     rush_larsen_2 = "rush_larsen_2"
     hybrid_rush_larsen_2 = "hybrid_rush_larsen_2"
     conservative_rush_larsen = "conservative_rush_larsen"
+    conservative_rush_larsen_2 = "conservative_rush_larsen_2"
 
 
 def get_scheme(scheme: str) -> scheme_func:
@@ -84,6 +85,8 @@ def get_scheme(scheme: str) -> scheme_func:
         func = hybrid_rush_larsen_2
     elif scheme == "conservative_rush_larsen":
         func = conservative_rush_larsen
+    elif scheme == "conservative_rush_larsen_2":
+        func = conservative_rush_larsen_2
     else:
         raise ValueError(f"Unknown scheme {scheme}")
 
@@ -950,6 +953,72 @@ def rush_larsen_2(
         delta=delta,
         cse=cse,
         jacobian=jacobian,
+    )
+
+
+def conservative_rush_larsen_2(
+    ode: ODE,
+    dt: sympy.Symbol,
+    name: str = "values",
+    printer: printer_func = default_printer,
+    remove_unused: bool = False,
+    delta: float = 1e-8,
+    cse: bool = True,
+    conservation_groups: typing.Sequence[typing.Sequence[str]] | None = None,
+) -> list[str]:
+    r"""Generate the second-order conservative Rush-Larsen scheme for the ODE
+
+    :func:`rush_larsen_2`'s step, after which the states of each conservation
+    group are rescaled to the group's sum at the start of the step, as in
+    :func:`conservative_rush_larsen`; the midpoint is not rescaled. Each
+    group's sum is conserved exactly at any time step, and the order and
+    accuracy are those of :func:`rush_larsen_2`. That the states of a chain
+    stay nonnegative is measured, not proven: the full step's midpoint
+    linearization can be negative.
+
+    Parameters
+    ----------
+    ode : gotranx.ode.ODE
+        The ODE
+    dt : sympy.Symbol
+        The time step
+    name : str, optional
+        Name of array to be returned by the scheme, by default "values"
+    printer : printer_func, optional
+        A code printer, by default default_printer
+    remove_unused : bool, optional
+        Remove unused variables, by default False
+    delta : float, optional
+        Tolerance for zero division check, by default 1e-8
+    cse : bool, optional
+        Factor shared subexpressions out of the linearized expressions of each
+        stage, by default True
+    conservation_groups : Sequence[Sequence[str]] | None, optional
+        The groups, by state name, by default None, which detects them
+
+    Returns
+    -------
+    list[str]
+        A list of equations as strings
+    """
+    logger.debug("Generating second-order conservative Rush-Larsen scheme", cse=cse)
+    jacobian = diagonal_jacobian(ode, remove_unused=remove_unused)
+    groups = resolve_conservation_groups(ode, conservation_groups, remove_unused)
+    linearize = _gating_linearize(
+        ode, remove_unused, "conservative_rush_larsen_2", "explicit midpoint"
+    )
+    return _rush_larsen_scheme(
+        ode,
+        dt,
+        linearize=linearize,
+        order=2,
+        name=name,
+        printer=printer,
+        remove_unused=remove_unused,
+        delta=delta,
+        cse=cse,
+        jacobian=jacobian,
+        groups=groups,
     )
 
 

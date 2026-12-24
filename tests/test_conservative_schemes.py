@@ -188,3 +188,106 @@ def test_absorbing_member_gets_the_shared_update():
 def test_listed():
     assert "conservative_rush_larsen" in schemes.list_schemes()
     assert schemes.get_scheme("conservative_rush_larsen").__name__ == "conservative_rush_larsen"
+
+
+# Order 2
+
+
+@pytest.mark.parametrize("stem", ["markov_chain", "beeler_reuter_1977"])
+def test_rush_larsen_2_output_is_unchanged(stem):
+    ode = gotranx.load_ode(ODEFILES / f"{stem}.ode")
+    code = gotranx.cli.gotran2py.get_code(ode, scheme=[Scheme.rush_larsen_2], format=Format.none)
+    assert code == (GOLDEN / f"rush_larsen_2_{stem}.txt").read_text()
+
+
+def test_without_groups_it_is_rush_larsen_2():
+    ode = gotranx.load_ode(ODEFILES / "beeler_reuter_1977.ode")
+    dt = sympy.Symbol("dt")
+    assert schemes.conservative_rush_larsen_2(ode, dt) == schemes.rush_larsen_2(ode, dt)
+
+
+def test_group_sum_is_conserved_order_2(chain):
+    ns = _model(chain, Scheme.conservative_rush_larsen_2)
+    drift, _ = _max_drift(ns, "conservative_rush_larsen_2", 0.01, 100_000)
+    assert drift <= 1e-12
+    control = _model(chain, Scheme.rush_larsen_2)
+    control_drift, _ = _max_drift(control, "rush_larsen_2", 0.01, 100_000)
+    assert control_drift > 1e-6
+
+
+@pytest.mark.parametrize("dt", [1.0, 10.0, 100.0])
+def test_stiff_chain_is_bounded_and_positive_order_2(chain, dt):
+    ns = _model(chain, Scheme.conservative_rush_larsen_2)
+    step, index = ns["conservative_rush_larsen_2"], _chain_index(ns)
+    y, p, t = ns["init_state_values"](), ns["init_parameter_values"](), 0.0
+    for _ in range(1000):
+        y = step(y, t, dt, p)
+        t += dt
+        assert np.all(np.isfinite(y))
+        assert np.all(y[index] >= -1e-14) and np.all(y[index] <= 1 + 1e-14)
+
+
+def test_order_2(chain):
+    # At k = 1, rush_larsen_2 itself reaches only 1.2-1.3 on this grid
+    ns = _model(chain, Scheme.conservative_rush_larsen_2)
+    errors = _errors(ns, "conservative_rush_larsen_2", [0.04, 0.02, 0.01, 0.005], k=0.01)
+    assert np.all(_rates(errors) >= 1.8), errors
+
+
+def test_as_accurate_as_rush_larsen_2(chain):
+    ns = _model(chain, Scheme.conservative_rush_larsen_2)
+    control = _model(chain, Scheme.rush_larsen_2)
+    (error,) = _errors(ns, "conservative_rush_larsen_2", [0.01])
+    (rl2_error,) = _errors(control, "rush_larsen_2", [0.01])
+    assert error <= 1.5 * rl2_error, (error, rl2_error)
+
+
+def _random_chain(rng) -> tuple[str, list[str]]:
+    """A conservative chain with constant rates on a random connected set of edges."""
+    n = int(rng.integers(2, 10))
+    names = [f"S{i}" for i in range(n)]
+    edges = {(i, int(rng.integers(0, i))) for i in range(1, n)}  # a spanning tree
+    for _ in range(int(rng.integers(0, n))):
+        i, j = (int(v) for v in rng.choice(n, 2, replace=False))
+        edges.add((max(i, j), min(i, j)))
+    parameters, fluxes = [], []
+    derivative: dict[str, list[str]] = {name: [] for name in names}
+    for e, (i, j) in enumerate(sorted(edges)):
+        forward, backward = np.exp(rng.uniform(-6, 6, size=2))
+        parameters += [f"kf{e}={float(forward)!r}", f"kb{e}={float(backward)!r}"]
+        fluxes.append(f"J{e} = kf{e}*{names[i]} - kb{e}*{names[j]}")
+        derivative[names[i]].append(f"- J{e}")
+        derivative[names[j]].append(f"+ J{e}")
+    start = rng.uniform(0, 1, size=n)
+    start /= start.sum()
+    states = ", ".join(f"{name}={float(value)!r}" for name, value in zip(names, start))
+    text = "\n".join(
+        [
+            f"parameters({', '.join(parameters)})",
+            f'states("chain", {states})',
+            'expressions("chain")',
+        ]
+        + fluxes
+        + [f"d{name}_dt = 0 {' '.join(terms)}" for name, terms in derivative.items()]
+    )
+    return text, names
+
+
+@pytest.mark.parametrize(
+    "scheme", [Scheme.conservative_rush_larsen, Scheme.conservative_rush_larsen_2]
+)
+def test_random_chains_conserve_and_stay_nonnegative(scheme):
+    rng = np.random.default_rng(20261224)
+    for _ in range(30):
+        text, names = _random_chain(rng)
+        ode = gotranx.load.ode_from_string(text)
+        assert gotranx.linearization.conservation_groups(ode) == [sorted(names)]
+        ns = _model(ode, scheme)
+        p = ns["init_parameter_values"]()
+        for h in [1e-3, 1.0, 1e3]:
+            y = ns["init_state_values"]()
+            for _ in range(50):
+                y = ns[scheme.value](y, 0.0, h, p)
+            assert np.all(np.isfinite(y)), (text, h)
+            assert abs(y.sum() - 1.0) <= 1e-12, (text, h)
+            assert np.all(y >= -1e-14), (text, h, y)
