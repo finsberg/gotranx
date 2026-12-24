@@ -466,9 +466,7 @@ def ode2py(
     verbose = config_data.get("verbose", verbose)
     delta = config_data.get("delta", delta)
     stiff_states = config_data.get("stiff_states", stiff_states)
-    groups = config_data.get(
-        "conservation_groups", utils.parse_conservation_groups(conservation_groups)
-    )
+    groups = utils.conservation_groups_option(config_data, conservation_groups)
     cse = utils.validate_cse(config_data.get("cse", cse))
     remove_singularities = utils.validate_remove_singularities(
         config_data.get("remove_singularities", remove_singularities)
@@ -607,9 +605,7 @@ def ode2c(
     verbose = config_data.get("verbose", verbose)
     delta = config_data.get("delta", delta)
     stiff_states = config_data.get("stiff_states", stiff_states)
-    groups = config_data.get(
-        "conservation_groups", utils.parse_conservation_groups(conservation_groups)
-    )
+    groups = utils.conservation_groups_option(config_data, conservation_groups)
     cse = utils.validate_cse(config_data.get("cse", cse))
     remove_singularities = utils.validate_remove_singularities(
         config_data.get("remove_singularities", remove_singularities)
@@ -1438,9 +1434,7 @@ def ode2ufl(
     verbose = config_data.get("verbose", verbose)
     delta = config_data.get("delta", delta)
     stiff_states = config_data.get("stiff_states", stiff_states)
-    groups = config_data.get(
-        "conservation_groups", utils.parse_conservation_groups(conservation_groups)
-    )
+    groups = utils.conservation_groups_option(config_data, conservation_groups)
     cse = utils.validate_cse(config_data.get("cse", cse))
     remove_singularities = utils.validate_remove_singularities(
         config_data.get("remove_singularities", remove_singularities)

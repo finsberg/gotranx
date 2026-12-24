@@ -3,6 +3,7 @@ from __future__ import annotations
 import typing
 
 import itertools
+import random
 
 import sympy
 from structlog import get_logger
@@ -186,6 +187,12 @@ def _affine_in_self(ode: ODE, remove_unused: bool = False) -> list[str]:
 #: Components larger than this are only tested whole, not searched for a subset
 MAX_SEARCHED_COMPONENT = 14
 
+#: Random points at which a sum of derivatives is evaluated before it is simplified
+NUMERIC_POINTS = 5
+_NUMERIC_DIGITS = 30
+#: A sum larger than this times the sum of its terms' magnitudes is not zero
+_NUMERIC_TOLERANCE = 1e-12
+
 
 class _Groups:
     """What the group tests need of one ODE: each state's derivative, tangent
@@ -201,6 +208,7 @@ class _Groups:
             a.state.name: a for a in self.assignments if isinstance(a, atoms.StateDerivative)
         }
         self.order = {s.name: i for i, s in enumerate(ode.states)}
+        self._samples: list[dict[str, sympy.Float]] | None = None
 
     def tangent(self, name: str) -> dict[sympy.Symbol, sympy.Expr]:
         if name not in self._tangents:
@@ -224,11 +232,63 @@ class _Groups:
                     pairs.add(frozenset((j, k)))
         return pairs
 
+    def samples(self) -> list[dict[str, sympy.Float]]:
+        """Every state's derivative at a few random points near the model's
+        own values, in high precision. Points where the model cannot be
+        evaluated to a finite real number (a division by zero, a logarithm of
+        a negative number) are left out."""
+        if self._samples is None:
+            self._samples = []
+            rng = random.Random(0)
+            known = {a.symbol for a in self.assignments}
+            base: dict[sympy.Symbol, typing.Any] = {
+                s.symbol: s.value for s in (*self.ode.states, *self.ode.parameters)
+            }
+            free = sorted(
+                {s for a in self.assignments for s in a.expr.free_symbols} - known, key=str
+            )
+            for _ in range(NUMERIC_POINTS):
+                values: dict[sympy.Symbol, sympy.Expr] = {}
+                for symbol in free:
+                    try:
+                        v = float(base.get(symbol, 1.0))
+                    except TypeError:
+                        v = 1.0
+                    v = v * rng.uniform(0.8, 1.2) if v != 0 else rng.uniform(-1.0, 1.0)
+                    values[symbol] = sympy.Float(v, _NUMERIC_DIGITS)
+                try:
+                    for a in self.assignments:
+                        values[a.symbol] = a.expr.xreplace(values)
+                except (TypeError, ValueError, ZeroDivisionError):
+                    continue
+                sample = {name: values[d.symbol] for name, d in self.derivative.items()}
+                if all(v.is_real and v.is_finite for v in sample.values()):
+                    self._samples.append(sample)
+        return self._samples
+
+    def clearly_nonzero(self, members: typing.Iterable[str]) -> bool:
+        """Whether the derivatives of ``members`` clearly do not sum to zero:
+        at one of the :meth:`samples`, their sum is far above rounding error."""
+        members = list(members)
+        for sample in self.samples():
+            values = [sample[i] for i in members]
+            total = abs(sympy.Add(*values))
+            scale = sympy.Add(*(abs(v) for v in values))
+            if total > _NUMERIC_TOLERANCE * scale:
+                return True
+        return False
+
     def sums_to_zero(self, members: typing.Iterable[str], simplify: bool = False) -> bool:
+        """Whether the derivatives of ``members`` sum to zero. Without
+        ``simplify`` only as written (expanded); with it also after inlining
+        every intermediate and simplifying, unless the sum is
+        :meth:`clearly_nonzero`. A sum too large to simplify does not count
+        as zero."""
+        members = list(members)
         total = sympy.Add(*(self.derivative[i].expr for i in members))
         if total == 0 or sympy.expand(total) == 0:
             return True
-        if not simplify:
+        if not simplify or self.clearly_nonzero(members):
             return False
         roots = {self.derivative[i].symbol for i in members}
         by_symbol = {a.symbol: a for a in self.assignments}
@@ -240,7 +300,14 @@ class _Groups:
             if a.symbol in cone:
                 inlined[a.symbol] = a.expr.xreplace(inlined)
         total = sympy.Add(*(inlined[r] for r in roots))
-        return sympy.simplify(total) == 0
+        try:
+            return sympy.simplify(total) == 0
+        except RecursionError:
+            logger.warning(
+                f"The sum of the derivatives of {', '.join(members)} is too large to "
+                "simplify, so it cannot be shown to be zero"
+            )
+            return False
 
     def components(self, states: typing.Iterable[str]) -> list[list[str]]:
         """Connected components of ``states``, joined where one reads the other."""
@@ -264,32 +331,47 @@ class _Groups:
         for i in members:
             if any(pair <= inside for pair in nonlinear[i]):
                 return False
-        return self.sums_to_zero(members)
+        return self.sums_to_zero(members, simplify=True)
+
+    def split(self, members: list[str]) -> list[list[str]]:
+        """A group split into its own components where each sums to zero on
+        its own. The components that do not are kept together as one group:
+        since the whole sums to zero, so do they."""
+        groups = []
+        together: list[str] = []
+        for part in self.components(members):
+            if self.sums_to_zero(part, simplify=True):
+                if len(part) >= 2:
+                    groups.append(part)
+            else:
+                together.extend(part)
+        if together:
+            groups.append(sorted(together, key=self.order.__getitem__))
+        return groups
 
     def search(self, component: list[str]) -> list[list[str]]:
         """The groups within one component: the largest subset that is linear
-        in itself and sums to zero, split into its own components, and then
-        the same for what is left."""
+        in itself and sums to zero, :meth:`split`, and then the same for what
+        is left."""
         if len(component) < 2:
             return []
         nonlinear = {i: self.nonlinear_pairs(i, component) for i in component}
-        if self.is_group(component, nonlinear) or (
-            not any(any(p <= set(component) for p in nonlinear[i]) for i in component)
-            and self.sums_to_zero(component, simplify=True)
-        ):
+        if self.is_group(component, nonlinear):
             return [component]
         if len(component) > MAX_SEARCHED_COMPONENT:
-            logger.debug("Component too large to search for a conservation group", states=component)
+            logger.warning(
+                f"Not searching the {len(component)} states {', '.join(component)} for a "
+                f"conservation group: only components of up to {MAX_SEARCHED_COMPONENT} "
+                "states are searched. Give the groups by hand (conservation_groups, or "
+                "--conservation-groups) to conserve any among them"
+            )
             return []
         for size in range(len(component) - 1, 1, -1):
             for subset in itertools.combinations(component, size):
                 members = list(subset)
                 if not self.is_group(members, nonlinear):
                     continue
-                groups = []
-                for part in self.components(members):
-                    if len(part) >= 2 and self.sums_to_zero(part):
-                        groups.append(part)
+                groups = self.split(members)
                 rest = [s for s in component if s not in subset]
                 for part in self.components(rest):
                     groups.extend(self.search(part))
@@ -312,7 +394,11 @@ def conservation_groups(ode: ODE, remove_unused: bool = False) -> list[list[str]
     included). They are joined into components where one state's derivative
     depends on another's state. Each component that is linear in itself and
     sums to zero is a group; otherwise its largest subset that is (e.g. a
-    chain without a gate that only reads it) is, and so on for the rest.
+    chain without a gate that only reads it) is, and so on for the rest. A
+    group is split into the parts that do not read each other where each part
+    sums to zero on its own; parts that only cancel together stay one group.
+    A component of more than ``MAX_SEARCHED_COMPONENT`` states is only tested
+    whole, with a warning.
 
     Parameters
     ----------
@@ -373,7 +459,15 @@ def check_conservation_groups(
     info = _Groups(ode, remove_unused)
     seen: set[str] = set()
     result = []
+    if isinstance(groups, str):
+        raise ValueError(
+            f"The conservation groups must be a list of groups, not the string {groups!r}"
+        )
     for group in groups:
+        if isinstance(group, str):
+            raise ValueError(
+                f"A conservation group must be a list of state names, not the string {group!r}"
+            )
         names = list(group)
         if len(set(names)) < 2:
             raise ValueError(f"A conservation group has fewer than two states: {names}")

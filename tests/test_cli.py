@@ -1008,3 +1008,36 @@ def test_c_and_ufl_take_the_conservative_scheme(command, suffix, tmp_path):
     )
     assert result.exit_code == 0, result.output
     assert "conservation_groups" in outfile.read_text()
+
+
+@pytest.mark.parametrize(
+    "value", ['"O,I,C1,C2,C3"', '[["O", "I", "C1", "C2", "C3"]]'], ids=["string", "list"]
+)
+def test_conservation_groups_from_the_config(value, tmp_path):
+    cfg = tmp_path / "pyproject.toml"
+    cfg.write_text(f"[tool.gotranx]\nconservation_groups = {value}\n")
+    outfile = tmp_path / "chain.py"
+    result = runner.invoke(
+        gotranx.cli.app,
+        [
+            "ode2py",
+            str(CHAIN_ODE),
+            "-o",
+            str(outfile),
+            "--scheme",
+            "conservative_rush_larsen",
+            "-c",
+            str(cfg),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert 'conservation_groups = [["C1", "C2", "C3", "I", "O"]]' in outfile.read_text()
+
+
+def test_conservation_groups_option():
+    from gotranx.cli.utils import conservation_groups_option
+
+    assert conservation_groups_option({}, "a,b;c,d") == [["a", "b"], ["c", "d"]]
+    assert conservation_groups_option({}, None) is None
+    assert conservation_groups_option({"conservation_groups": "x,y"}, "a,b") == [["x", "y"]]
+    assert conservation_groups_option({"conservation_groups": [["x", "y"]]}, None) == [["x", "y"]]

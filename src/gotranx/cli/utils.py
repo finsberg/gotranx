@@ -43,6 +43,17 @@ def parse_conservation_groups(text: str | None) -> list[list[str]] | None:
     return [group for group in groups if group]
 
 
+def conservation_groups_option(config_data: dict[str, Any], text: str | None) -> Any:
+    """The conservation groups: the configuration's ``conservation_groups``
+    if it has one, otherwise ``--conservation-groups``. A string, in the
+    configuration or on the command line, is parsed like the command-line
+    option; a list of groups is passed on as it is, and checked later."""
+    value = config_data.get("conservation_groups", text)
+    if isinstance(value, str):
+        return parse_conservation_groups(value)
+    return value
+
+
 def _toml_loads(text: str) -> dict[str, Any]:
     import tomllib
 

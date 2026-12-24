@@ -131,6 +131,8 @@ def chain():
         ([["C1", "C2"], ["C1", "C3"]], "C1"),
         ([["C1", "C1", "C2"]], "C1"),
         ([["C1", "C2"]], "do not sum to zero"),
+        (["C1,C2,C3,I,O"], "list of state names, not the string"),
+        ("C1,C2,C3,I,O", "list of groups, not the string"),
     ],
 )
 def test_bad_groups_are_refused(chain, groups, match):
@@ -159,3 +161,72 @@ def test_given_groups_are_normalized(chain):
 def test_resolve_detects_when_none_is_given(chain):
     assert resolve_conservation_groups(chain, None, False) == conservation_groups(chain)
     assert resolve_conservation_groups(chain, [["I", "O", "C1", "C2", "C3"]], False) == [CHAIN]
+
+
+def test_wrong_group_in_a_large_model_is_refused():
+    # Simplifying the inlined sum of m and h in ToR-ORd took minutes and ended
+    # in a RecursionError; a numeric check refuses it first
+    ode = gotranx.load_ode(ODEFILES / "ToRORd_dyn_chloride.ode")
+    with pytest.raises(ValueError, match="do not sum to zero"):
+        check_conservation_groups(ode, [["m", "h"]])
+
+
+# The two fluxes are the same, but named differently, so the sum only
+# vanishes once they are inlined. G only reads the chain.
+RENAMED_FLUXES = """
+parameters(k=1.0, l=0.5)
+states("pair", A=1.0, B=0.0, G=0.1)
+expressions("pair")
+out_of_A = k*A
+into_B = k*A
+dA_dt = -out_of_A + l*B
+dB_dt = into_B - l*B
+dG_dt = (B - G)/2.0
+"""
+
+
+def test_subset_with_renamed_fluxes_is_found():
+    assert conservation_groups(_ode(RENAMED_FLUXES)) == [["A", "B"]]
+
+
+def test_sum_too_large_to_simplify_is_refused(monkeypatch):
+    def simplify(expr):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr("gotranx.linearization.sympy.simplify", simplify)
+    with capture_logs() as logs:
+        with pytest.raises(ValueError, match="do not sum to zero"):
+            check_conservation_groups(_ode(RENAMED_FLUXES), [["A", "B"]])
+    assert any("too large to simplify" in e["event"] for e in logs)
+
+
+def test_parts_that_cancel_only_together_stay_one_group():
+    # {A, B} and {C, D} do not read each other, and each sums to +E or -E
+    text = """
+parameters(k=1.0)
+states("parts", A=1.0, B=0.0, C=1.0, D=0.0, E=0.5)
+expressions("parts")
+dA_dt = -k*A + E
+dB_dt = k*A
+dC_dt = -k*C - E
+dD_dt = k*C
+dE_dt = -E
+"""
+    assert conservation_groups(_ode(text)) == [["A", "B", "C", "D"]]
+
+
+def test_no_group_found_is_warned_about():
+    ode = gotranx.load_ode(ODEFILES / "beeler_reuter_1977.ode")
+    with capture_logs() as logs:
+        assert resolve_conservation_groups(ode, None, False) == []
+    assert any("No conservation group" in e["event"] and e["log_level"] == "warning" for e in logs)
+
+
+def test_component_too_large_to_search_is_warned_about(monkeypatch):
+    monkeypatch.setattr("gotranx.linearization.MAX_SEARCHED_COMPONENT", 3)
+    with capture_logs() as logs:
+        # A, B, C and V form one component, which is not a group as a whole
+        assert conservation_groups(_ode(THREE_STATE_CHAIN)) == []
+    assert any(
+        "Not searching the 4 states" in e["event"] and e["log_level"] == "warning" for e in logs
+    )

@@ -118,7 +118,15 @@ def resolve_conservation_groups(
     None (:func:`gotranx.linearization.conservation_groups`), otherwise the
     given ones, checked (:func:`gotranx.linearization.check_conservation_groups`)."""
     if conservation_groups is None:
-        return detect_conservation_groups(ode, remove_unused=remove_unused)
+        groups = detect_conservation_groups(ode, remove_unused=remove_unused)
+        if not groups:
+            logger.warning(
+                "No conservation group was found, so the conservative Rush-Larsen schemes "
+                "conserve nothing: they are the same as rush_larsen and rush_larsen_2. If "
+                "the model has groups, give them by hand (conservation_groups, or "
+                "--conservation-groups)"
+            )
+        return groups
     return check_conservation_groups(ode, conservation_groups, remove_unused=remove_unused)
 
 

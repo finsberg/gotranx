@@ -78,6 +78,11 @@ gotranx ode2py file.ode -c folder/pyproject.toml
 ```
 - `delta` (float, default: 1e-8): Tolerance for zero division check in Rush-Larsen schemes
 - `stiff_states`: (list[str], default: []): List of states where to apply the Rush-Larsen scheme for Hybrid Rush Larsen
+- `conservation_groups` (str or list[list[str]], default: detected): The
+  conservation groups for the `conservative_rush_larsen` schemes, as a list of
+  groups of state names, e.g. `[["C1", "C2", "C3", "I", "O"]]`, or as a string
+  like `--conservation-groups`, with `;` between groups and `,` within a group,
+  e.g. `"C1,C2,C3,I,O"`. Without it the groups are detected
 - `cse` (bool, default: `true`): Factor out subexpressions shared by the
   linearized expressions in the Rush-Larsen schemes, using one
   common-subexpression elimination pass across all states at once. `false`

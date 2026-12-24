@@ -79,7 +79,7 @@ Stepping every state of a group with the same factor $\varphi(\bar a, \Delta t)$
 
 ## Finding the groups
 
-By default the schemes detect the groups with {py:func}`gotranx.linearization.conservation_groups`. The candidates are the states whose derivative is affine in the state itself; an absorbing state, whose derivative does not depend on itself, counts as one. Candidates are joined where one state's derivative depends on another state. In each component, the largest subset whose derivatives are linear in its own states and sum to zero is a group, and the rest of the component is searched in the same way. A gate that only reads the chain's open state is therefore left out of the chain's group. Each group is logged at info level, and the generated module lists them:
+By default the schemes detect the groups with {py:func}`gotranx.linearization.conservation_groups`. The candidates are the states whose derivative is affine in the state itself; an absorbing state, whose derivative does not depend on itself, counts as one. Candidates are joined where one state's derivative depends on another state. In each component, the largest subset whose derivatives are linear in its own states and sum to zero is a group, and the rest of the component is searched in the same way. A gate that only reads the chain's open state is therefore left out of the chain's group. A sum that does not expand to zero is evaluated at a few random points near the model's values, and only simplified if it is zero at all of them. Components of more than 14 candidates are only tested whole. A warning says when a component was too large to search, and when no group was found, in which case the conservative schemes are the same as `rush_larsen` and `rush_larsen_2`. Each group is logged at info level, and the generated module lists them:
 
 ```{code-cell} python
 print(gotranx.linearization.conservation_groups(ode))
@@ -99,6 +99,8 @@ or from the command line, with `;` between groups and `,` within a group:
 ```shell
 gotranx ode2py model.ode --scheme conservative_rush_larsen_2 --conservation-groups "C1,C2,C3,I,O" -o model.py
 ```
+
+or in the [configuration](../config.md), as `conservation_groups = [["C1", "C2", "C3", "I", "O"]]` (or the same string as on the command line) under `[tool.gotranx]`.
 
 A group you give is checked: it needs at least two states of the model, a state may be named only once, and the derivatives must sum to zero. A group whose derivatives are not linear in its states is accepted with a warning; its sum is still conserved, but the positivity argument above does not apply.
 
