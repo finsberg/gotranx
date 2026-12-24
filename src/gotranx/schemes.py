@@ -63,6 +63,7 @@ class Scheme(str, Enum):
     generalized_rush_larsen_2 = "generalized_rush_larsen_2"
     rush_larsen_2 = "rush_larsen_2"
     hybrid_rush_larsen_2 = "hybrid_rush_larsen_2"
+    conservative_rush_larsen = "conservative_rush_larsen"
 
 
 def get_scheme(scheme: str) -> scheme_func:
@@ -81,6 +82,8 @@ def get_scheme(scheme: str) -> scheme_func:
         func = rush_larsen_2
     elif scheme == "hybrid_rush_larsen_2":
         func = hybrid_rush_larsen_2
+    elif scheme == "conservative_rush_larsen":
+        func = conservative_rush_larsen
     else:
         raise ValueError(f"Unknown scheme {scheme}")
 
@@ -281,6 +284,43 @@ class _NameAllocator:
         return sympy.Symbol(name, real=True)
 
 
+def _linearized_lines(
+    *,
+    linearized: sympy.Symbol,
+    expr_diff: sympy.Expr,
+    replacements: list[tuple[sympy.Symbol, sympy.Expr]],
+    printer: printer_func,
+) -> list[str]:
+    """The CSE temporaries and the assignment of ``linearized``."""
+    eqs = [printer(symbol, sub_expr, use_variable_prefix=True) for symbol, sub_expr in replacements]
+    eqs.append(printer(linearized, expr_diff, use_variable_prefix=True))
+    return eqs
+
+
+def _update_line(
+    *,
+    base: sympy.Expr,
+    rate: sympy.Expr,
+    linearized: sympy.Symbol,
+    expr_diff: sympy.Expr,
+    dt: sympy.Expr,
+    target: sympy.Symbol | sympy.Expr,
+    printer: printer_func,
+    delta: float,
+    declare_target: bool = False,
+) -> str:
+    """The update ``target = base + rate * (exp(linearized*dt) - 1)/linearized``,
+    guarded where ``expr_diff`` (the expression ``linearized`` holds) could be zero."""
+    need_zero_div_check = not fraction_numerator_is_nonzero(expr_diff)
+    if not need_zero_div_check:
+        logger.debug(f"{linearized.name} cannot be zero. Skipping zero division check")
+
+    RL_term = rate / linearized * (sympy.exp(linearized * dt) - 1)
+    if need_zero_div_check:
+        RL_term = sympytools.Conditional(abs(linearized) > delta, RL_term, dt * rate)
+    return printer(target, base + RL_term, use_variable_prefix=declare_target)
+
+
 def _exponential_update(
     *,
     base: sympy.Expr,
@@ -307,18 +347,60 @@ def _exponential_update(
     temporary is conservatively guarded. That is an accepted cost of
     factoring first, not a bug.
     """
-    eqs = [printer(symbol, sub_expr, use_variable_prefix=True) for symbol, sub_expr in replacements]
-    eqs.append(printer(linearized, expr_diff, use_variable_prefix=True))
-
-    need_zero_div_check = not fraction_numerator_is_nonzero(expr_diff)
-    if not need_zero_div_check:
-        logger.debug(f"{linearized.name} cannot be zero. Skipping zero division check")
-
-    RL_term = rate / linearized * (sympy.exp(linearized * dt) - 1)
-    if need_zero_div_check:
-        RL_term = sympytools.Conditional(abs(linearized) > delta, RL_term, dt * rate)
-    eqs.append(printer(target, base + RL_term, use_variable_prefix=declare_target))
+    eqs = _linearized_lines(
+        linearized=linearized, expr_diff=expr_diff, replacements=replacements, printer=printer
+    )
+    eqs.append(
+        _update_line(
+            base=base,
+            rate=rate,
+            linearized=linearized,
+            expr_diff=expr_diff,
+            dt=dt,
+            target=target,
+            printer=printer,
+            delta=delta,
+            declare_target=declare_target,
+        )
+    )
     return eqs
+
+
+class _SharedRates:
+    """The deferred updates of the conservation groups' members.
+
+    A member's linearized entry is emitted where it always is, but its update
+    waits until every member of its group has emitted one. Then the group's
+    shared rate, the smallest of those entries, is emitted, followed by every
+    member's update with that rate. Deferring is safe because an update only
+    writes its own target, which no later derivative reads.
+    """
+
+    def __init__(self, groups, names: _NameAllocator, suffix: str = "") -> None:
+        self.group_of = {name: k for k, group in enumerate(groups) for name in group}
+        self.size = [len(group) for group in groups]
+        self.rates = [names(f"_conservation_rate_{k}{suffix}") for k in range(len(groups))]
+        self.pending: list[list[tuple[sympy.Symbol, dict]]] = [[] for _ in groups]
+
+    def __contains__(self, state_name: str) -> bool:
+        return state_name in self.group_of
+
+    def add(
+        self, state_name: str, linearized: sympy.Symbol, update: dict, printer: printer_func
+    ) -> list[str]:
+        """Record a member's linearized entry and the keyword arguments of its
+        ``_update_line`` (all but ``linearized`` and ``expr_diff``); return the
+        group's lines once it is complete."""
+        k = self.group_of[state_name]
+        self.pending[k].append((linearized, update))
+        if len(self.pending[k]) < self.size[k]:
+            return []
+        rate = self.rates[k]
+        shared = sympy.Min(*(entry for entry, _ in self.pending[k]), evaluate=False)
+        eqs = [printer(rate, shared, use_variable_prefix=True)]
+        for _, kwargs in self.pending[k]:
+            eqs.append(_update_line(linearized=rate, expr_diff=shared, printer=printer, **kwargs))
+        return eqs
 
 
 def _rush_larsen_scheme(
@@ -333,10 +415,15 @@ def _rush_larsen_scheme(
     delta: float,
     cse: bool,
     jacobian: dict[str, sympy.Expr],
+    groups: typing.Sequence[typing.Sequence[str]] = (),
 ) -> list[str]:
     """Every Rush-Larsen scheme: states in ``linearize`` (with a non-zero
     diagonal Jacobian entry) get the exponential update, all others the
     ``a -> 0`` limit (forward Euler at order 1, explicit midpoint at order 2).
+
+    The members of each of ``groups`` (conservation groups) get the
+    exponential update with one shared rate, the smallest of their diagonal
+    Jacobian entries, whether or not their own entry is zero.
     """
     if order not in (1, 2):
         raise ValueError(f"order must be 1 or 2, got {order}")
@@ -344,8 +431,12 @@ def _rush_larsen_scheme(
     assignments = ode.sorted_assignments(remove_unused=remove_unused)
     taken = _taken_names(ode)
     derivatives = [x for x in assignments if isinstance(x, atoms.StateDerivative)]
+    members = {name for group in groups for name in group}
     to_linearize = [
-        x for x in derivatives if x.state.name in linearize and not jacobian[x.state.name].is_zero
+        x
+        for x in derivatives
+        if x.state.name in members
+        or (x.state.name in linearize and not jacobian[x.state.name].is_zero)
     ]
     linearized_names = {x.name for x in to_linearize}
     plan = _linearization_plan([(x.name, jacobian[x.state.name]) for x in to_linearize], taken, cse)
@@ -356,21 +447,42 @@ def _rush_larsen_scheme(
             x.name: values[i] for i, x in enumerate(derivatives)
         }
         declare = False
-    else:
-        names = _NameAllocator(taken)
-        names.reserve(x.name + "_linearized" for x in to_linearize)
-        names.reserve(s.name for replacements, _ in plan.values() for s, _ in replacements)
+    names = _NameAllocator(taken)
+    names.reserve(x.name + "_linearized" for x in to_linearize)
+    names.reserve(s.name for replacements, _ in plan.values() for s, _ in replacements)
+    if order == 2:
         midpoint = {x.state.symbol: names(x.state.name + "_mid") for x in derivatives}
         stage1_dt = dt / 2
         target = {x.name: midpoint[x.state.symbol] for x in derivatives}
         declare = True
+    shared = _SharedRates(groups, names)
 
     eqs = []
     for x in assignments:
         eqs.append(printer(x.symbol, x.expr, use_variable_prefix=True))
         if not isinstance(x, atoms.StateDerivative):
             continue
-        if x.name in linearized_names:
+        if x.state.name in shared:
+            replacements, reduced = plan[x.name]
+            linearized = sympy.Symbol(x.name + "_linearized")
+            eqs.extend(
+                _linearized_lines(
+                    linearized=linearized,
+                    expr_diff=reduced,
+                    replacements=replacements,
+                    printer=printer,
+                )
+            )
+            update = dict(
+                base=x.state.symbol,
+                rate=x.symbol,
+                dt=stage1_dt,
+                target=target[x.name],
+                delta=delta,
+                declare_target=declare,
+            )
+            eqs.extend(shared.add(x.state.name, linearized, update, printer))
+        elif x.name in linearized_names:
             replacements, reduced = plan[x.name]
             eqs.extend(
                 _exponential_update(
@@ -677,6 +789,81 @@ def rush_larsen(
         delta=delta,
         cse=cse,
         jacobian=jacobian,
+    )
+
+
+def conservative_rush_larsen(
+    ode: ODE,
+    dt: sympy.Symbol,
+    name: str = "values",
+    printer: printer_func = default_printer,
+    remove_unused: bool = False,
+    delta: float = 1e-8,
+    cse: bool = True,
+    conservation_groups: typing.Sequence[typing.Sequence[str]] | None = None,
+) -> list[str]:
+    r"""Generate the (first-order) conservative Rush-Larsen scheme for the ODE
+
+    :func:`rush_larsen`, except that the states of each conservation group
+    (e.g. a Markov chain, see
+    :func:`gotranx.linearization.conservation_groups`) share one rate. With
+    :math:`\varphi(a, h) = (e^{a h} - 1)/a` and the group's rate
+    :math:`\bar a_G = \min_{i \in G} \partial f_i / \partial y_i`, a member is
+    updated as
+
+    .. math::
+        y_i^{n+1} = y_i^n + f_i(t_n, y^n)\, \varphi(\bar a_G, \Delta t)
+
+    Since the derivatives of a group sum to zero, so do its updates, and the
+    group's sum is conserved exactly at any time step. Rush-Larsen and
+    generalized Rush-Larsen scale the flux between two states by each state's
+    own factor, so they do not conserve it (finsberg/gotranx#322). For a chain
+    with frozen coefficients the step is also stable and keeps the states
+    nonnegative at any time step. Gating states outside every group get
+    :func:`rush_larsen`'s update, all other states forward Euler; without a
+    group the scheme is :func:`rush_larsen`.
+
+    Parameters
+    ----------
+    ode : gotranx.ode.ODE
+        The ODE
+    dt : sympy.Symbol
+        The time step
+    name : str, optional
+        Name of array to be returned by the scheme, by default "values"
+    printer : printer_func, optional
+        A code printer, by default default_printer
+    remove_unused : bool, optional
+        Remove unused variables, by default False
+    delta : float, optional
+        Tolerance for zero division check, by default 1e-8
+    cse : bool, optional
+        Factor shared subexpressions out of the linearized expressions, by
+        default True (see :func:`generalized_rush_larsen`)
+    conservation_groups : Sequence[Sequence[str]] | None, optional
+        The groups, by state name, by default None, which detects them
+
+    Returns
+    -------
+    list[str]
+        A list of equations as strings
+    """
+    logger.debug("Generating conservative Rush-Larsen scheme", cse=cse)
+    jacobian = diagonal_jacobian(ode, remove_unused=remove_unused)
+    groups = resolve_conservation_groups(ode, conservation_groups, remove_unused)
+    linearize = _gating_linearize(ode, remove_unused, "conservative_rush_larsen", "forward Euler")
+    return _rush_larsen_scheme(
+        ode,
+        dt,
+        linearize=linearize,
+        order=1,
+        name=name,
+        printer=printer,
+        remove_unused=remove_unused,
+        delta=delta,
+        cse=cse,
+        jacobian=jacobian,
+        groups=groups,
     )
 
 
