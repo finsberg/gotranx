@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import typing
+
+import itertools
+
 import sympy
 from structlog import get_logger
 
@@ -8,7 +12,7 @@ from .ode import ODE
 
 logger = get_logger()
 
-__all__ = ["diagonal_jacobian", "gating_states"]
+__all__ = ["conservation_groups", "diagonal_jacobian", "gating_states"]
 
 
 def _tangent_sweep(assignments, seed: sympy.Symbol) -> dict[sympy.Symbol, sympy.Expr]:
@@ -123,38 +127,207 @@ def gating_states(ode: ODE, remove_unused: bool = False) -> list[str]:
     list[str]
         The names of the gating states, in ``ode.states`` order
     """
+    analysis = _affine_analysis(ode, remove_unused)
+    gating = [name for name, (_, a, affine) in analysis.items() if affine and not a.is_zero]
+    logger.debug("Detected gating states", gating_states=gating)
+    return gating
+
+
+def _directional(expr: sympy.Expr, tangent: dict[sympy.Symbol, sympy.Expr]) -> sympy.Expr:
+    """The derivative of ``expr`` along ``tangent`` (one ``_tangent_sweep``)."""
+    derivative = sympy.Integer(0)
+    for symbol in expr.free_symbols:
+        s = tangent.get(symbol)
+        if s is None or s == 0:
+            continue
+        derivative += sympy.diff(expr, symbol) * s
+    return derivative
+
+
+def _affine_analysis(
+    ode: ODE, remove_unused: bool
+) -> dict[str, tuple[dict[sympy.Symbol, sympy.Expr], sympy.Expr, bool]]:
+    """Per state, in ``ode.states`` order: its tangent sweep, its diagonal
+    Jacobian entry :math:`a_i`, and whether its derivative is affine in the
+    state itself (:math:`a_i` independent of :math:`y_i`, and no condition the
+    derivative depends on branches on :math:`y_i`). :math:`a_i` may be zero."""
     assignments = ode.sorted_assignments(remove_unused=remove_unused)
     by_symbol = {a.symbol: a for a in assignments}
     derivative_of = {a.state.name: a for a in assignments if isinstance(a, atoms.StateDerivative)}
-    gating = []
+    result = {}
     for state in ode.states:
         derivative = derivative_of.get(state.name)
         if derivative is None:
             continue
         tangent = _tangent_sweep(assignments, state.symbol)
         a = tangent[derivative.symbol]
-        if a.is_zero:
-            continue
-        second = sympy.Integer(0)
-        for symbol in a.free_symbols:
-            s = tangent.get(symbol)
-            if s is None or s == 0:
+        affine = _directional(a, tangent) == 0
+        if affine:
+            depends_on_state = {sym for sym, t in tangent.items() if t != 0}
+            for symbol in _dependency_cone(derivative.symbol, by_symbol):
+                assignment = by_symbol.get(symbol)
+                if assignment is None:
+                    continue
+                for piecewise in assignment.expr.atoms(sympy.Piecewise):
+                    for _, condition in piecewise.args:
+                        if getattr(condition, "free_symbols", set()) & depends_on_state:
+                            affine = False
+        result[state.name] = (tangent, a, affine)
+    return result
+
+
+def _affine_in_self(ode: ODE, remove_unused: bool = False) -> list[str]:
+    """The states whose derivative is affine in the state itself, including
+    those that do not depend on it at all (:math:`a_i = 0`), in ``ode.states``
+    order."""
+    return [name for name, (_, _, affine) in _affine_analysis(ode, remove_unused).items() if affine]
+
+
+#: Components larger than this are only tested whole, not searched for a subset
+MAX_SEARCHED_COMPONENT = 14
+
+
+class _Groups:
+    """What the group tests need of one ODE: each state's derivative, tangent
+    sweep and the states it reads."""
+
+    def __init__(self, ode: ODE, remove_unused: bool) -> None:
+        self.ode = ode
+        self.assignments = ode.sorted_assignments(remove_unused=remove_unused)
+        self.analysis = _affine_analysis(ode, remove_unused)
+        self.derivative = {
+            a.state.name: a for a in self.assignments if isinstance(a, atoms.StateDerivative)
+        }
+        self.order = {s.name: i for i, s in enumerate(ode.states)}
+
+    def tangent(self, name: str) -> dict[sympy.Symbol, sympy.Expr]:
+        return self.analysis[name][0]
+
+    def depends(self, i: str, j: str) -> bool:
+        """Whether the derivative of state ``i`` depends on state ``j``."""
+        return self.tangent(j).get(self.derivative[i].symbol, 0) != 0
+
+    def nonlinear_pairs(self, i: str, among: list[str]) -> set[frozenset[str]]:
+        """The pairs {j, k} of ``among`` with a nonzero second derivative of f_i."""
+        f = self.derivative[i].symbol
+        pairs = set()
+        for j in among:
+            first = self.tangent(j).get(f, 0)
+            if first == 0:
                 continue
-            second += sympy.diff(a, symbol) * s
-        if second != 0:
-            continue
-        depends_on_state = {sym for sym, t in tangent.items() if t != 0}
-        branches_on_state = False
-        for symbol in _dependency_cone(derivative.symbol, by_symbol):
-            assignment = by_symbol.get(symbol)
-            if assignment is None:
-                continue
-            for piecewise in assignment.expr.atoms(sympy.Piecewise):
-                for _, condition in piecewise.args:
-                    if getattr(condition, "free_symbols", set()) & depends_on_state:
-                        branches_on_state = True
-        if branches_on_state:
-            continue
-        gating.append(state.name)
-    logger.debug("Detected gating states", gating_states=gating)
-    return gating
+            for k in among:
+                if _directional(first, self.tangent(k)) != 0:
+                    pairs.add(frozenset((j, k)))
+        return pairs
+
+    def sums_to_zero(self, members: typing.Iterable[str], simplify: bool = False) -> bool:
+        total = sympy.Add(*(self.derivative[i].expr for i in members))
+        if total == 0 or sympy.expand(total) == 0:
+            return True
+        if not simplify:
+            return False
+        roots = {self.derivative[i].symbol for i in members}
+        by_symbol = {a.symbol: a for a in self.assignments}
+        cone: set[sympy.Symbol] = set()
+        for root in roots:
+            cone |= _dependency_cone(root, by_symbol)
+        inlined: dict[sympy.Symbol, sympy.Expr] = {}
+        for a in self.assignments:
+            if a.symbol in cone:
+                inlined[a.symbol] = a.expr.xreplace(inlined)
+        total = sympy.Add(*(inlined[r] for r in roots))
+        return sympy.simplify(total) == 0
+
+    def components(self, states: typing.Iterable[str]) -> list[list[str]]:
+        """Connected components of ``states``, joined where one reads the other."""
+        remaining = set(states)
+        result = []
+        while remaining:
+            stack = [min(remaining, key=self.order.__getitem__)]
+            component = set(stack)
+            while stack:
+                i = stack.pop()
+                for j in remaining - component:
+                    if self.depends(i, j) or self.depends(j, i):
+                        component.add(j)
+                        stack.append(j)
+            remaining -= component
+            result.append(sorted(component, key=self.order.__getitem__))
+        return result
+
+    def is_group(self, members: list[str], nonlinear: dict[str, set[frozenset[str]]]) -> bool:
+        inside = set(members)
+        for i in members:
+            if any(pair <= inside for pair in nonlinear[i]):
+                return False
+        return self.sums_to_zero(members)
+
+    def search(self, component: list[str]) -> list[list[str]]:
+        """The groups within one component: the largest subset that is linear
+        in itself and sums to zero, split into its own components, and then
+        the same for what is left."""
+        if len(component) < 2:
+            return []
+        nonlinear = {i: self.nonlinear_pairs(i, component) for i in component}
+        if self.is_group(component, nonlinear) or (
+            not any(any(p <= set(component) for p in nonlinear[i]) for i in component)
+            and self.sums_to_zero(component, simplify=True)
+        ):
+            return [component]
+        if len(component) > MAX_SEARCHED_COMPONENT:
+            logger.debug("Component too large to search for a conservation group", states=component)
+            return []
+        for size in range(len(component) - 1, 1, -1):
+            for subset in itertools.combinations(component, size):
+                members = list(subset)
+                if not self.is_group(members, nonlinear):
+                    continue
+                groups = []
+                for part in self.components(members):
+                    if len(part) >= 2 and self.sums_to_zero(part):
+                        groups.append(part)
+                rest = [s for s in component if s not in subset]
+                for part in self.components(rest):
+                    groups.extend(self.search(part))
+                return groups
+        logger.debug("No conservation group in component", states=component)
+        return []
+
+
+def conservation_groups(ode: ODE, remove_unused: bool = False) -> list[list[str]]:
+    r"""The conservation groups of the ODE, such as the states of a Markov chain.
+
+    A conservation group is a set :math:`G` of at least two states whose
+    derivatives sum to zero, :math:`\sum_{i \in G} f_i \equiv 0`, and are each
+    linear in the states of :math:`G` (the coefficients may depend on anything
+    else: other states, parameters, missing variables, time). The
+    ``conservative_rush_larsen`` schemes conserve each group's sum exactly.
+
+    The candidates are the states whose derivative is affine in the state
+    itself (an absorbing state, whose derivative does not depend on itself,
+    included). They are joined into components where one state's derivative
+    depends on another's state. Each component that is linear in itself and
+    sums to zero is a group; otherwise its largest subset that is (e.g. a
+    chain without a gate that only reads it) is, and so on for the rest.
+
+    Parameters
+    ----------
+    ode : gotranx.ode.ODE
+        The ODE
+    remove_unused : bool, optional
+        Passed on to ``ode.sorted_assignments``, by default False
+
+    Returns
+    -------
+    list[list[str]]
+        The groups, each in ``ode.states`` order, ordered by their first state
+    """
+    groups = _Groups(ode, remove_unused)
+    candidates = [name for name, (_, _, affine) in groups.analysis.items() if affine]
+    found = []
+    for component in groups.components(candidates):
+        found.extend(groups.search(component))
+    found.sort(key=lambda g: groups.order[g[0]])
+    for group in found:
+        logger.info(f"conservation group: {', '.join(group)}")
+    return found
