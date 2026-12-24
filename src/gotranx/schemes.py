@@ -269,7 +269,7 @@ def _linearization_plan(
 
 
 class _Rescaling:
-    """Rescale each conservation group to its sum at the start of the step.
+    """Correct each conservation group to its sum at the start of the step.
 
     A member's final update is written to a local ``<state>_unscaled``
     instead of its target. Once the group's last member has been updated, the
@@ -297,29 +297,71 @@ class _Rescaling:
         self.pending[k].append((state, local, final))
         return local, True
 
+    def _sum(
+        self, name: str, terms: typing.Sequence[sympy.Expr], printer: printer_func
+    ) -> tuple[sympy.Symbol, list[str]]:
+        """``terms`` summed one addition per line, in the order given.
+
+        A printer orders a sum's terms by name, and a member's name and its
+        ``_unscaled`` local can sort differently, so the two sums of a group
+        would add the same values in different orders and round apart. One
+        floating-point addition is commutative, so a chain of them does not.
+        """
+        lines: list[str] = []
+        partial: sympy.Expr = terms[0]
+        for j, term in enumerate(terms[1:], start=1):
+            target = self.names(name if j == len(terms) - 1 else f"{name}_partial_{j}")
+            lines.append(printer(target, sympy.Add(partial, term), use_variable_prefix=True))
+            partial = target
+        return typing.cast(sympy.Symbol, partial), lines
+
     def done(self, state_name: str, printer: printer_func) -> list[str]:
-        """The rescaling lines, once ``state_name`` is its group's last member."""
+        """The correction's lines, once ``state_name`` is its group's last member.
+
+        ``S`` is the group's sum at the start of the step and ``S̃`` after the
+        unscaled step. Where the members share a sign (``|S̃| = Σ|ỹ_j|``, exact
+        in floating point) they are rescaled, ``ỹ_i S / S̃``, with the factor 1
+        where ``S̃`` is 0. Otherwise ``S̃`` can be round-off, and the rescaling
+        would wipe them out, so they get ``ỹ_i + |ỹ_i| (S - S̃) / Σ|ỹ_j|``,
+        which also conserves ``S`` and is the same rescaling for one sign.
+        """
         k = self.group_of.get(state_name)
         if k is None or len(self.pending[k]) < self.size[k]:
             return []
-        total = self.names(f"_conservation_sum_{k}")
-        unscaled = self.names(f"_conservation_unscaled_sum_{k}")
-        factor = self.names(f"_conservation_factor_{k}")
         members = self.pending[k]
-        eqs = [
-            printer(
-                total, sympy.Add(*(state for state, _, _ in members)), use_variable_prefix=True
-            ),
-            printer(
-                unscaled, sympy.Add(*(local for _, local, _ in members)), use_variable_prefix=True
-            ),
+        total, eqs = self._sum(f"_conservation_sum_{k}", [s for s, _, _ in members], printer)
+        unscaled, lines = self._sum(
+            f"_conservation_unscaled_sum_{k}", [local for _, local, _ in members], printer
+        )
+        eqs += lines
+        weight, lines = self._sum(
+            f"_conservation_abs_sum_{k}", [abs(local) for _, local, _ in members], printer
+        )
+        eqs += lines
+        factor = self.names(f"_conservation_factor_{k}")
+        correction = self.names(f"_conservation_correction_{k}")
+        eqs.append(
             printer(
                 factor,
                 sympytools.Conditional(abs(unscaled) > 0, total / unscaled, sympy.Integer(1)),
                 use_variable_prefix=True,
-            ),
-        ]
-        eqs.extend(printer(final, local * factor) for _, local, final in members)
+            )
+        )
+        eqs.append(
+            printer(
+                correction,
+                sympytools.Conditional(weight > 0, (total - unscaled) / weight, sympy.Integer(0)),
+                use_variable_prefix=True,
+            )
+        )
+        same_sign = abs(unscaled) >= weight
+        eqs.extend(
+            printer(
+                final,
+                sympytools.Conditional(same_sign, local * factor, local + abs(local) * correction),
+            )
+            for _, local, final in members
+        )
         return eqs
 
 
@@ -766,24 +808,29 @@ def conservative_rush_larsen(
 ) -> list[str]:
     r"""Generate the (first-order) conservative Rush-Larsen scheme for the ODE
 
-    :func:`rush_larsen`, except that the states of each conservation group
-    (e.g. a Markov chain, see
-    :func:`gotranx.linearization.conservation_groups`) share one rate. With
-    :math:`\varphi(a, h) = (e^{a h} - 1)/a` and the group's rate
-    :math:`\bar a_G = \min_{i \in G} \partial f_i / \partial y_i`, a member is
-    updated as
+    :func:`rush_larsen`'s step, after which the states of each conservation
+    group (e.g. a Markov chain, see
+    :func:`gotranx.linearization.conservation_groups`) are rescaled to the
+    group's sum at the start of the step. With :math:`\tilde y` the
+    :func:`rush_larsen` step, a member is updated as
 
     .. math::
-        y_i^{n+1} = y_i^n + f_i(t_n, y^n)\, \varphi(\bar a_G, \Delta t)
+        y_i^{n+1} = \tilde y_i \, \frac{\sum_{j \in G} y_j^n}{\sum_{j \in G} \tilde y_j}
 
-    Since the derivatives of a group sum to zero, so do its updates, and the
-    group's sum is conserved exactly at any time step. Rush-Larsen and
-    generalized Rush-Larsen scale the flux between two states by each state's
-    own factor, so they do not conserve it (finsberg/gotranx#322). For a chain
-    with frozen coefficients the step is also stable and keeps the states
-    nonnegative at any time step. Gating states outside every group get
-    :func:`rush_larsen`'s update, all other states forward Euler; without a
-    group the scheme is :func:`rush_larsen`.
+    with the factor 1 where the denominator is 0. Members of mixed sign, whose
+    denominator can be round-off, get the additive form
+    :math:`\tilde y_i + |\tilde y_i| (\sum_G y_j^n - \sum_G \tilde y_j) / \sum_G |\tilde y_j|`
+    instead, which is the same rescaling for members of one sign.
+
+    Each group's sum is conserved exactly at any time step, and the order and
+    accuracy are those of :func:`rush_larsen`. Rush-Larsen and generalized
+    Rush-Larsen scale the flux between two states by each state's own factor,
+    so they do not conserve it (finsberg/gotranx#322). Since a Rush-Larsen
+    update of a chain state, and the forward-Euler update of an absorbing
+    one, are nonnegative, the states of a chain stay nonnegative, and below
+    the group's sum, at any time step. States outside every group get
+    :func:`rush_larsen`'s update; without a group the scheme is
+    :func:`rush_larsen`.
 
     Parameters
     ----------
@@ -969,8 +1016,9 @@ def conservative_rush_larsen_2(
     r"""Generate the second-order conservative Rush-Larsen scheme for the ODE
 
     :func:`rush_larsen_2`'s step, after which the states of each conservation
-    group are rescaled to the group's sum at the start of the step, as in
-    :func:`conservative_rush_larsen`; the midpoint is not rescaled. Each
+    group are rescaled to the group's sum at the start of the step (with
+    :func:`conservative_rush_larsen`'s additive form for members of mixed
+    sign); the midpoint is not rescaled. Each
     group's sum is conserved exactly at any time step, and the order and
     accuracy are those of :func:`rush_larsen_2`. That the states of a chain
     stay nonnegative is measured, not proven: the full step's midpoint

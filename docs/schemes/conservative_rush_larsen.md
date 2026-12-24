@@ -63,7 +63,7 @@ A **conservation group** $G$ is a set of states whose derivatives sum to zero an
 y_i^{n+1} = \tilde y_i \, \frac{\sum_{j \in G} y_j^n}{\sum_{j \in G} \tilde y_j}, \qquad i \in G,
 ```
 
-where the factor is 1 if the denominator is 0. States outside every group keep $\tilde y$. `conservative_rush_larsen_2` does the same with the step of `rush_larsen_2`. Only the final result is rescaled, not the midpoint.
+where the factor is 1 if the denominator is 0. If the members differ in sign, the denominator can be round-off and the rescaling would wipe them out. These members get $\tilde y_i + |\tilde y_i| (\sum_G y^n_j - \sum_G \tilde y_j)/\sum_G |\tilde y_j|$ instead, which also conserves the sum and equals the rescaling when every member has the same sign. States outside every group keep $\tilde y$. `conservative_rush_larsen_2` does the same with the step of `rush_larsen_2`. Only the final result is rescaled, not the midpoint.
 
 ### Properties
 

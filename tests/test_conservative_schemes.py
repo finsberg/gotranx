@@ -398,3 +398,46 @@ def test_missing_voltage_conserves(scheme):
         y = ns[scheme.value](y, t, dt, p, v)
         t += dt
     assert abs(y.sum() - 1.0) <= 1e-12
+
+
+# The final review's findings
+
+NAMES_SORT_APART = """
+parameters(k=0.0)
+states("chain", C1=0.25, C1A=0.25, C1B=0.25, O=0.125, OI=0.125)
+expressions("chain")
+dC1_dt = k*(C1A - C1)
+dC1A_dt = k*(C1 + C1B - 2*C1A)
+dC1B_dt = k*(C1A + O - 2*C1B)
+dO_dt = k*(C1B + OI - 2*O)
+dOI_dt = k*(O - OI)
+"""
+
+
+@pytest.mark.parametrize("scheme", ["conservative_rush_larsen", "conservative_rush_larsen_2"])
+def test_vanishing_rates_are_the_identity_whatever_the_state_names(scheme):
+    # sympy orders a sum's terms by name, and "C1" sorts before "C1A" while
+    # "C1_unscaled" sorts after "C1A_unscaled": the two sums must not round apart.
+    ns = _model(gotranx.load.ode_from_string(NAMES_SORT_APART), getattr(Scheme, scheme))
+    y = np.random.default_rng(20261224).random((5, 2000))
+    y /= y.sum(axis=0)
+    y_next = ns[scheme](y, 0.0, 1.0, ns["init_parameter_values"]())
+    assert np.array_equal(y_next, y)
+
+
+ZERO_SUM = """
+parameters(a=1.0)
+states("pair", x=1.0, y=-1.0)
+expressions("pair")
+dx_dt = a*y
+dy_dt = -a*y
+"""
+
+
+@pytest.mark.parametrize("scheme", ["conservative_rush_larsen", "conservative_rush_larsen_2"])
+def test_a_group_summing_to_zero_keeps_its_states(scheme):
+    ns = _model(gotranx.load.ode_from_string(ZERO_SUM), getattr(Scheme, scheme))
+    y = ns[scheme](ns["init_state_values"](), 0.0, 0.1, ns["init_parameter_values"]())
+    exact = 1.0 - np.exp(-0.1)  # x = 1 - that, y = -(1 - that)
+    assert abs(y.sum()) <= 1e-15
+    assert np.allclose(y, [1.0 - exact, -1.0 + exact], atol=1e-2), y
