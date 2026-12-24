@@ -417,6 +417,16 @@ def ode2py(
             help="Stiff states for the hybrid_rush_larsen and hybrid_rush_larsen_2 schemes",
         ),
     ] = [],
+    conservation_groups: typing.Annotated[
+        typing.Optional[str],
+        typer.Option(
+            "--conservation-groups",
+            help=(
+                "States whose sum the conservative_rush_larsen schemes conserve, e.g. "
+                "'C1,C2,O;A,B'. By default the groups are detected"
+            ),
+        ),
+    ] = None,
     delta: float = typer.Option(
         1e-8,
         help="Delta value for the rush larsen schemes",
@@ -456,6 +466,9 @@ def ode2py(
     verbose = config_data.get("verbose", verbose)
     delta = config_data.get("delta", delta)
     stiff_states = config_data.get("stiff_states", stiff_states)
+    groups = config_data.get(
+        "conservation_groups", utils.parse_conservation_groups(conservation_groups)
+    )
     cse = utils.validate_cse(config_data.get("cse", cse))
     remove_singularities = utils.validate_remove_singularities(
         config_data.get("remove_singularities", remove_singularities)
@@ -475,6 +488,7 @@ def ode2py(
         remove_singularities=remove_singularities,
         verbose=verbose,
         stiff_states=stiff_states,
+        conservation_groups=groups,
         delta=delta,
         cse=cse,
         format=format,
@@ -556,6 +570,16 @@ def ode2c(
             help="Stiff states for the hybrid_rush_larsen and hybrid_rush_larsen_2 schemes",
         ),
     ] = [],
+    conservation_groups: typing.Annotated[
+        typing.Optional[str],
+        typer.Option(
+            "--conservation-groups",
+            help=(
+                "States whose sum the conservative_rush_larsen schemes conserve, e.g. "
+                "'C1,C2,O;A,B'. By default the groups are detected"
+            ),
+        ),
+    ] = None,
     delta: float = typer.Option(
         1e-8,
         help="Delta value for the rush larsen schemes",
@@ -583,6 +607,9 @@ def ode2c(
     verbose = config_data.get("verbose", verbose)
     delta = config_data.get("delta", delta)
     stiff_states = config_data.get("stiff_states", stiff_states)
+    groups = config_data.get(
+        "conservation_groups", utils.parse_conservation_groups(conservation_groups)
+    )
     cse = utils.validate_cse(config_data.get("cse", cse))
     remove_singularities = utils.validate_remove_singularities(
         config_data.get("remove_singularities", remove_singularities)
@@ -603,6 +630,7 @@ def ode2c(
         format=format,
         verbose=verbose,
         stiff_states=stiff_states,
+        conservation_groups=groups,
         delta=delta,
         cse=cse,
     )
@@ -1367,6 +1395,16 @@ def ode2ufl(
             help="Stiff states for the hybrid_rush_larsen and hybrid_rush_larsen_2 schemes",
         ),
     ] = [],
+    conservation_groups: typing.Annotated[
+        typing.Optional[str],
+        typer.Option(
+            "--conservation-groups",
+            help=(
+                "States whose sum the conservative_rush_larsen schemes conserve, e.g. "
+                "'C1,C2,O;A,B'. By default the groups are detected"
+            ),
+        ),
+    ] = None,
     delta: float = typer.Option(
         1e-8,
         help="Delta value for the rush larsen schemes",
@@ -1400,6 +1438,9 @@ def ode2ufl(
     verbose = config_data.get("verbose", verbose)
     delta = config_data.get("delta", delta)
     stiff_states = config_data.get("stiff_states", stiff_states)
+    groups = config_data.get(
+        "conservation_groups", utils.parse_conservation_groups(conservation_groups)
+    )
     cse = utils.validate_cse(config_data.get("cse", cse))
     remove_singularities = utils.validate_remove_singularities(
         config_data.get("remove_singularities", remove_singularities)
@@ -1418,6 +1459,7 @@ def ode2ufl(
         remove_singularities=remove_singularities,
         verbose=verbose,
         stiff_states=stiff_states,
+        conservation_groups=groups,
         delta=delta,
         cse=cse,
         format=format,

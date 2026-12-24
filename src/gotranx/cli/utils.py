@@ -33,6 +33,16 @@ def add_schemes(
     return comp
 
 
+def parse_conservation_groups(text: str | None) -> list[list[str]] | None:
+    """Parse ``--conservation-groups``: ``;`` between groups, ``,`` within one."""
+    if text is None:
+        return None
+    groups = [
+        [name.strip() for name in group.split(",") if name.strip()] for group in text.split(";")
+    ]
+    return [group for group in groups if group]
+
+
 def _toml_loads(text: str) -> dict[str, Any]:
     import tomllib
 

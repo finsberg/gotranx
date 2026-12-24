@@ -941,3 +941,70 @@ def test_config_wins_over_cli_supertype(tmp_path):
     result, code = _cytozoo_run(tmp_path, ["--supertype", "A"], config='supertype = "B"\n')
     assert result.exit_code == 0, result.output
     assert "<: B" in code
+
+
+CHAIN_ODE = Path(__file__).parent / "odefiles" / "markov_chain.ode"
+
+
+def test_parse_conservation_groups():
+    from gotranx.cli.utils import parse_conservation_groups
+
+    assert parse_conservation_groups(" a, b ;c,d;") == [["a", "b"], ["c", "d"]]
+    assert parse_conservation_groups(None) is None
+
+
+def test_ode2py_with_conservation_groups(tmp_path):
+    outfile = tmp_path / "chain.py"
+    result = runner.invoke(
+        gotranx.cli.app,
+        [
+            "ode2py",
+            str(CHAIN_ODE),
+            "-o",
+            str(outfile),
+            "--scheme",
+            "conservative_rush_larsen_2",
+            "--conservation-groups",
+            "O,I,C1,C2,C3",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert 'conservation_groups = [["C1", "C2", "C3", "I", "O"]]' in outfile.read_text()
+
+
+def test_ode2py_refuses_a_group_that_does_not_conserve(tmp_path):
+    result = runner.invoke(
+        gotranx.cli.app,
+        [
+            "ode2py",
+            str(CHAIN_ODE),
+            "-o",
+            str(tmp_path / "chain.py"),
+            "--scheme",
+            "conservative_rush_larsen",
+            "--conservation-groups",
+            "C1,C2",
+        ],
+    )
+    assert result.exit_code != 0
+    assert "do not sum to zero" in str(result.exception)
+
+
+@pytest.mark.parametrize("command, suffix", [("ode2c", ".h"), ("ode2ufl", ".py")])
+def test_c_and_ufl_take_the_conservative_scheme(command, suffix, tmp_path):
+    outfile = tmp_path / f"chain{suffix}"
+    result = runner.invoke(
+        gotranx.cli.app,
+        [
+            command,
+            str(CHAIN_ODE),
+            "-o",
+            str(outfile),
+            "--scheme",
+            "conservative_rush_larsen",
+            "--conservation-groups",
+            "C1,C2,C3,I,O",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "conservation_groups" in outfile.read_text()
