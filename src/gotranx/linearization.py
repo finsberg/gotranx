@@ -12,7 +12,7 @@ from .ode import ODE
 
 logger = get_logger()
 
-__all__ = ["conservation_groups", "diagonal_jacobian", "gating_states"]
+__all__ = ["check_conservation_groups", "conservation_groups", "diagonal_jacobian", "gating_states"]
 
 
 def _tangent_sweep(assignments, seed: sympy.Symbol) -> dict[sympy.Symbol, sympy.Expr]:
@@ -331,3 +331,62 @@ def conservation_groups(ode: ODE, remove_unused: bool = False) -> list[list[str]
     for group in found:
         logger.info(f"conservation group: {', '.join(group)}")
     return found
+
+
+def check_conservation_groups(
+    ode: ODE, groups: typing.Sequence[typing.Sequence[str]], remove_unused: bool = False
+) -> list[list[str]]:
+    """Check conservation groups given by hand, and return them normalized.
+
+    Each group needs at least two states of the ODE, no state may be named
+    twice, and the derivatives of each group must sum to zero. A group whose
+    derivatives are not linear in its states is accepted with a warning: the
+    schemes still conserve its sum, but the stability argument for them does
+    not apply.
+
+    Parameters
+    ----------
+    ode : gotranx.ode.ODE
+        The ODE
+    groups : Sequence[Sequence[str]]
+        The groups, by state name
+    remove_unused : bool, optional
+        Passed on to ``ode.sorted_assignments``, by default False
+
+    Returns
+    -------
+    list[list[str]]
+        The groups, each in ``ode.states`` order, ordered by their first state
+
+    Raises
+    ------
+    ValueError
+        If a group has fewer than two states, names an unknown state, a state
+        is named twice, or a group's derivatives do not sum to zero
+    """
+    info = _Groups(ode, remove_unused)
+    seen: set[str] = set()
+    result = []
+    for group in groups:
+        names = list(group)
+        if len(set(names)) < 2:
+            raise ValueError(f"A conservation group has fewer than two states: {names}")
+        for name in names:
+            if name not in info.derivative:
+                raise ValueError(f"Conservation group {names} names {name!r}, which is not a state")
+            if name in seen:
+                raise ValueError(f"State {name!r} is named twice in the conservation groups")
+            seen.add(name)
+        members = sorted(names, key=info.order.__getitem__)
+        if not info.sums_to_zero(members, simplify=True):
+            raise ValueError(f"The derivatives of conservation group {members} do not sum to zero")
+        if any(any(p <= set(members) for p in info.nonlinear_pairs(i, members)) for i in members):
+            logger.warning(
+                f"The derivatives of conservation group {members} are not linear in its "
+                "states; their sum is conserved, but the stability argument does not apply"
+            )
+        result.append(members)
+    result.sort(key=lambda g: info.order[g[0]])
+    for group in result:
+        logger.info(f"conservation group: {', '.join(group)}")
+    return result

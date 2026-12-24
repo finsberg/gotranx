@@ -7,7 +7,12 @@ from structlog import get_logger
 
 from . import atoms
 from .ode import ODE
-from .linearization import diagonal_jacobian, gating_states
+from .linearization import (
+    check_conservation_groups,
+    conservation_groups as detect_conservation_groups,
+    diagonal_jacobian,
+    gating_states,
+)
 from . import sympytools
 from enum import Enum
 
@@ -96,6 +101,19 @@ def get_scheme(scheme: str) -> scheme_func:
 def list_schemes() -> list[str]:
     """List available schemes"""
     return [s.value for s in Scheme]
+
+
+def resolve_conservation_groups(
+    ode: ODE,
+    conservation_groups: typing.Sequence[typing.Sequence[str]] | None,
+    remove_unused: bool,
+) -> list[list[str]]:
+    """The conservation groups to use: detected when ``conservation_groups`` is
+    None (:func:`gotranx.linearization.conservation_groups`), otherwise the
+    given ones, checked (:func:`gotranx.linearization.check_conservation_groups`)."""
+    if conservation_groups is None:
+        return detect_conservation_groups(ode, remove_unused=remove_unused)
+    return check_conservation_groups(ode, conservation_groups, remove_unused=remove_unused)
 
 
 def fraction_numerator_is_nonzero(expr):
