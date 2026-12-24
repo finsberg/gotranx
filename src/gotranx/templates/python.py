@@ -353,3 +353,9 @@ def {name}({args}):
 {indent_return}
 """,
     )
+
+
+def conservation_groups(data: list[list[str]]) -> str:
+    """The conservation groups the conservative Rush-Larsen schemes conserve,
+    by state name."""
+    return f"\nconservation_groups = {data!r}\n"

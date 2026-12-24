@@ -11,7 +11,7 @@ from ..load import load_ode
 from ..schemes import Scheme
 from ..ode import ODE
 
-from .utils import add_schemes
+from .utils import add_schemes, resolve_groups_for
 
 logger = structlog.get_logger()
 
@@ -30,6 +30,7 @@ def get_code(
     delta: float = 1e-8,
     stiff_states: list[str] | None = None,
     cse: bool = True,
+    conservation_groups: list[list[str]] | None = None,
     backend: Backend = Backend.numpy,
     shape: Shape = Shape.dynamic,
 ) -> str:
@@ -56,6 +57,9 @@ def get_code(
         Factor out subexpressions shared by the linearized expressions in
         the rush larsen schemes, by default True. False inlines them
         instead, emitting no temporaries
+    conservation_groups : list[list[str]] | None, optional
+        The conservation groups for the conservative rush larsen schemes, by
+        state name, by default None, which detects them
     backend : Backend, optional
         The backend, by default Backend.numpy
     shape : Shape, optional
@@ -86,12 +90,14 @@ def get_code(
     else:
         _missing_values = ""
 
+    groups, groups_code = resolve_groups_for(codegen, scheme, conservation_groups)
     comp = [
         codegen.imports(),
         codegen.parameter_index(),
         codegen.state_index(),
         codegen.monitor_index(),
         codegen.missing_index(),
+        *([groups_code] if groups_code else []),
         codegen.initial_parameter_values(),
         codegen.initial_state_values(),
         codegen.rhs(),
@@ -103,6 +109,7 @@ def get_code(
         delta=delta,
         stiff_states=stiff_states,
         cse=cse,
+        conservation_groups=groups,
     )
     code = codegen._format("\n".join(comp))
 
@@ -123,6 +130,7 @@ def main(
     verbose: bool = True,
     stiff_states: list[str] | None = None,
     cse: bool = True,
+    conservation_groups: list[list[str]] | None = None,
     delta: float = 1e-8,
     suffix: str = ".py",
     backend: Backend = Backend.numpy,
@@ -142,6 +150,7 @@ def main(
         remove_unused=remove_unused,
         stiff_states=stiff_states,
         cse=cse,
+        conservation_groups=conservation_groups,
         delta=delta,
         backend=backend,
         shape=shape,

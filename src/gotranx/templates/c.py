@@ -105,3 +105,13 @@ def monitor_index(data: dict[str, int]) -> str:
 
 def missing_index(data: dict[str, int]) -> str:
     return method_index(data, "missing")
+
+
+def conservation_groups(data: list[list[str]]) -> str:
+    """The conservation groups the conservative Rush-Larsen schemes conserve:
+    one string of comma-separated state names per group, then NULL."""
+    entries = [f'"{",".join(group)}"' for group in data] + ["NULL"]
+    return (
+        "// Conservation groups: the states whose sum the conservative schemes conserve\n"
+        f"const char *const conservation_groups[] = {{{', '.join(entries)}}};\n"
+    )

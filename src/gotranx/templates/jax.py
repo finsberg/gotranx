@@ -3,7 +3,14 @@ from textwrap import dedent, indent
 import functools
 from structlog import get_logger
 
-from .python import acc, state_index, parameter_index, monitor_index, missing_index
+from .python import (  # noqa: F401
+    acc,
+    conservation_groups,
+    missing_index,
+    monitor_index,
+    parameter_index,
+    state_index,
+)
 
 logger = get_logger()
 

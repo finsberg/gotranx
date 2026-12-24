@@ -15,6 +15,7 @@ def add_schemes(
     delta: float = 1e-8,
     stiff_states: list[str] | None = None,
     cse: bool = True,
+    conservation_groups: list[list[str]] | None = None,
 ) -> list[str]:
     comp = []
     if scheme is not None:
@@ -25,6 +26,8 @@ def add_schemes(
                 kwargs["cse"] = cse
             if s.value.startswith("hybrid_rush_larsen"):
                 kwargs["stiff_states"] = stiff_states
+            if s.value.startswith("conservative_rush_larsen"):
+                kwargs["conservation_groups"] = conservation_groups
 
             comp.append(codegen.scheme(get_scheme(s.value), **kwargs))
     return comp
@@ -156,3 +159,21 @@ def select_components(ode: ODE, remove: list[str] | None = None, keep: str | Non
             continue  # inside a subtree that an earlier name already removed
         ode = ode - ode.get_component(comp)
     return ODE(components=ode.components, t=ode.t, name=name, comments=ode.comments)
+
+
+def resolve_groups_for(
+    codegen: CodeGenerator,
+    scheme: list[Scheme] | None,
+    conservation_groups: list[list[str]] | None,
+) -> tuple[list[list[str]] | None, str]:
+    """For a list of schemes with a conservative one: the conservation groups,
+    resolved once, and the module's list of them. Otherwise the given groups,
+    unchanged, and no code."""
+    if not any(s.value.startswith("conservative_rush_larsen") for s in scheme or []):
+        return conservation_groups, ""
+    from ..schemes import resolve_conservation_groups
+
+    groups = resolve_conservation_groups(
+        codegen.ode, conservation_groups, remove_unused=codegen.remove_unused
+    )
+    return groups, codegen.conservation_groups(groups)

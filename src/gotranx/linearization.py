@@ -194,14 +194,18 @@ class _Groups:
     def __init__(self, ode: ODE, remove_unused: bool) -> None:
         self.ode = ode
         self.assignments = ode.sorted_assignments(remove_unused=remove_unused)
-        self.analysis = _affine_analysis(ode, remove_unused)
+        # Computed on demand: a check of given groups needs only their members'
+        self._tangents: dict[str, dict[sympy.Symbol, sympy.Expr]] = {}
+        self._symbol = {s.name: s.symbol for s in ode.states}
         self.derivative = {
             a.state.name: a for a in self.assignments if isinstance(a, atoms.StateDerivative)
         }
         self.order = {s.name: i for i, s in enumerate(ode.states)}
 
     def tangent(self, name: str) -> dict[sympy.Symbol, sympy.Expr]:
-        return self.analysis[name][0]
+        if name not in self._tangents:
+            self._tangents[name] = _tangent_sweep(self.assignments, self._symbol[name])
+        return self._tangents[name]
 
     def depends(self, i: str, j: str) -> bool:
         """Whether the derivative of state ``i`` depends on state ``j``."""
@@ -323,7 +327,9 @@ def conservation_groups(ode: ODE, remove_unused: bool = False) -> list[list[str]
         The groups, each in ``ode.states`` order, ordered by their first state
     """
     groups = _Groups(ode, remove_unused)
-    candidates = [name for name, (_, _, affine) in groups.analysis.items() if affine]
+    analysis = _affine_analysis(ode, remove_unused)
+    groups._tangents.update((name, tangent) for name, (tangent, _, _) in analysis.items())
+    candidates = [name for name, (_, _, affine) in analysis.items() if affine]
     found = []
     for component in groups.components(candidates):
         found.extend(groups.search(component))

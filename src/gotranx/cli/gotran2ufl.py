@@ -10,7 +10,7 @@ from ..load import load_ode
 from ..schemes import Scheme
 from ..ode import ODE
 
-from .utils import add_schemes
+from .utils import add_schemes, resolve_groups_for
 
 logger = structlog.get_logger()
 
@@ -24,6 +24,7 @@ def get_code(
     delta: float = 1e-8,
     stiff_states: list[str] | None = None,
     cse: bool = True,
+    conservation_groups: list[list[str]] | None = None,
     shape: Shape = Shape.dynamic,
 ) -> str:
     """Generate the UFL code for the ODE"""
@@ -39,12 +40,14 @@ def get_code(
     else:
         _missing_values = ""
 
+    groups, groups_code = resolve_groups_for(codegen, scheme, conservation_groups)
     comp = [
         codegen.imports(),
         codegen.parameter_index(),
         codegen.state_index(),
         codegen.monitor_index(),
         codegen.missing_index(),
+        *([groups_code] if groups_code else []),
         codegen.initial_parameter_values(),
         codegen.initial_state_values(),
         codegen.rhs(),
@@ -56,6 +59,7 @@ def get_code(
         delta=delta,
         stiff_states=stiff_states,
         cse=cse,
+        conservation_groups=groups,
     )
     code = codegen._format("\n".join(comp))
 
@@ -76,6 +80,7 @@ def main(
     verbose: bool = True,
     stiff_states: list[str] | None = None,
     cse: bool = True,
+    conservation_groups: list[list[str]] | None = None,
     delta: float = 1e-8,
     suffix: str = ".py",
     shape: Shape = Shape.dynamic,
@@ -94,6 +99,7 @@ def main(
         remove_unused=remove_unused,
         stiff_states=stiff_states,
         cse=cse,
+        conservation_groups=conservation_groups,
         delta=delta,
         shape=shape,
     )
