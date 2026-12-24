@@ -27,6 +27,8 @@ discretized with a constant time step $\Delta t$ such that $t_n = t_0 + n \Delta
 | Second-order generalized Rush–Larsen | `generalized_rush_larsen_2` | 2 | every state | [tutorial](../../examples/second-order-rush-larsen/main.py) |
 | Second-order Rush–Larsen | `rush_larsen_2` | 2 | the gating states (detected automatically) | [tutorial](../../examples/second-order-rush-larsen/main.py) |
 | Second-order hybrid Rush–Larsen | `hybrid_rush_larsen_2` | 2 | the states you choose | [tutorial](../../examples/second-order-rush-larsen/main.py) |
+| Conservative Rush–Larsen | `conservative_rush_larsen` | 1 | the gating states; each conservation group is then rescaled to its sum | {doc}`conservative_rush_larsen` |
+| Second-order conservative Rush–Larsen | `conservative_rush_larsen_2` | 2 | the gating states; each conservation group is then rescaled to its sum | {doc}`conservative_rush_larsen` |
 
 You can list the schemes from the command line with
 
@@ -51,6 +53,7 @@ All schemes are explicit and single-step. The first-order schemes cost roughly o
 - The Rush–Larsen family integrates some or all states with an exponential update that is exact for linear equations. This removes the time step restriction coming from those states, at the cost of one exponential per state per step.
 - {doc}`generalized_rush_larsen` applies the exponential update to every state and is the most robust choice. It is a good default for cardiac cell models.
 - {doc}`hybrid_rush_larsen` applies it only to the states you list, so you only pay for the exponentials you need.
+- {doc}`conservative_rush_larsen` is {doc}`rush_larsen` for models with Markov chains: it keeps the sum of each chain's occupancies, which every other exponential scheme lets drift.
 
 If you need more accuracy than a first-order scheme gives, for example when the ODE is coupled to a PDE with Strang splitting, pick one of the second-order schemes (`generalized_rush_larsen_2`, `rush_larsen_2` or `hybrid_rush_larsen_2`). A second-order step costs about twice as much, so it pays off when the same accuracy would otherwise need a much smaller time step, see the [tutorial](../../examples/second-order-rush-larsen/main.py).
 
