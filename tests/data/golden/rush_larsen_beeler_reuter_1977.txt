@@ -1,0 +1,325 @@
+import numpy
+
+parameter = {'C': 0, 'E_Na': 1, 'IstimAmplitude': 2, 'IstimEnd': 3, 'IstimPeriod': 4, 'IstimPulseDuration': 5, 'IstimStart': 6, 'g_Na': 7, 'g_Nac': 8, 'g_s': 9}
+
+
+def parameter_index(name: str) -> int:
+    """Return the index of the parameter with the given name
+
+    Arguments
+    ---------
+    name : str
+        The name of the parameter
+
+    Returns
+    -------
+    int
+        The index of the parameter
+
+    Raises
+    ------
+    KeyError
+        If the name is not a valid parameter
+    """
+
+    return parameter[name]
+
+
+state = {'d': 0, 'f': 1, 'h': 2, 'j': 3, 'm': 4, 'x1': 5, 'Cai': 6, 'V': 7}
+
+
+def state_index(name: str) -> int:
+    """Return the index of the state with the given name
+
+    Arguments
+    ---------
+    name : str
+        The name of the state
+
+    Returns
+    -------
+    int
+        The index of the state
+
+    Raises
+    ------
+    KeyError
+        If the name is not a valid state
+    """
+
+    return state[name]
+
+
+monitor = {'E_s': 0, 'Istim': 1, 'alpha_d': 2, 'alpha_f': 3, 'alpha_h': 4, 'alpha_j': 5, 'alpha_m': 6, 'alpha_x1': 7, 'beta_d': 8, 'beta_f': 9, 'beta_h': 10, 'beta_j': 11, 'beta_m': 12, 'beta_x1': 13, 'i_K1': 14, 'i_Na': 15, 'i_x1': 16, 'i_s': 17, 'dd_dt': 18, 'df_dt': 19, 'dh_dt': 20, 'dj_dt': 21, 'dm_dt': 22, 'dx1_dt': 23, 'dCai_dt': 24, 'dV_dt': 25}
+
+
+def monitor_index(name: str) -> int:
+    """Return the index of the monitor with the given name
+
+    Arguments
+    ---------
+    name : str
+        The name of the monitor
+
+    Returns
+    -------
+    int
+        The index of the monitor
+
+    Raises
+    ------
+    KeyError
+        If the name is not a valid monitor
+    """
+
+    return monitor[name]
+
+
+
+def init_parameter_values(**values):
+    """Initialize parameter values
+    """
+    #C=0.01, E_Na=50, IstimAmplitude=0.5, IstimEnd=50000
+    #IstimPeriod=1000, IstimPulseDuration=2, IstimStart=1
+    #g_Na=0.04, g_Nac=3e-05, g_s=0.0009
+
+    parameters = numpy.array([0.01, 50, 0.5, 50000, 1000, 2, 1, 0.04, 3e-05, 0.0009], dtype=numpy.float64)
+
+    for key, value in values.items():
+        parameters[parameter_index(key)] = value
+
+    return parameters
+
+
+def init_state_values(**values):
+    """Initialize state values
+    """
+    #d=0.003, f=0.994, h=0.988, j=0.975, m=0.011, x1=0.0001
+    #Cai=0.0001, V=-84.624
+
+    states = numpy.array([0.003, 0.994, 0.988, 0.975, 0.011, 0.0001, 0.0001, -84.624], dtype=numpy.float64)
+
+    for key, value in values.items():
+        states[state_index(key)] = value
+
+    return states
+
+
+def rhs(t, states, parameters):
+
+    # Assign states
+    d = states[0]
+    f = states[1]
+    h = states[2]
+    j = states[3]
+    m = states[4]
+    x1 = states[5]
+    Cai = states[6]
+    V = states[7]
+
+    # Assign parameters
+    C = parameters[0]
+    E_Na = parameters[1]
+    IstimAmplitude = parameters[2]
+    IstimEnd = parameters[3]
+    IstimPeriod = parameters[4]
+    IstimPulseDuration = parameters[5]
+    IstimStart = parameters[6]
+    g_Na = parameters[7]
+    g_Nac = parameters[8]
+    g_s = parameters[9]
+
+    # Assign expressions
+
+    values = numpy.zeros_like(states, dtype=numpy.float64)
+    E_s = -13.0287*numpy.log(0.001*Cai) - 82.3
+    Istim = numpy.where(numpy.logical_and((IstimStart <= t), (t <= IstimPulseDuration + IstimStart)), IstimAmplitude, 0)
+    alpha_d = (0.095*numpy.exp((-(V - 5))/100))/(numpy.exp((-(V - 5))/13.89) + 1)
+    alpha_f = (0.012*numpy.exp((-(V + 28))/125))/(numpy.exp((V + 28)/6.67) + 1)
+    alpha_h = 0.126*numpy.exp((-0.25)*(V + 77))
+    alpha_j = (0.055*numpy.exp((-0.25)*(V + 78)))/(numpy.exp((-0.2)*(V + 78)) + 1)
+    alpha_m = numpy.where((numpy.abs(V + 47.0) < 0.013894954943731372), 2.710505431213761e-19*V**3 + 0.008333333333333382*V**2 + 1.2833333333333363*V + 51.90833333333339, ((-1)*(V + 47))/(numpy.exp((-0.1)*(V + 47)) - 1))
+    alpha_x1 = (0.0005*numpy.exp((V + 50)/12.1))/(numpy.exp((V + 50)/17.5) + 1)
+    beta_d = (0.07*numpy.exp((-(V + 44))/59))/(numpy.exp((V + 44)/20) + 1)
+    beta_f = (0.0065*numpy.exp((-(V + 30))/50))/(numpy.exp((-(V + 30))/5) + 1)
+    beta_h = 1.7/(numpy.exp((-0.082)*(V + 22.5)) + 1)
+    beta_j = 0.3/(numpy.exp((-0.1)*(V + 32)) + 1)
+    beta_m = 40*numpy.exp((-0.056)*(V + 72))
+    beta_x1 = (0.0013*numpy.exp((-(V + 20))/16.67))/(numpy.exp((-(V + 20))/25) + 1)
+    i_K1 = numpy.where((numpy.abs(V + 23.0) < 0.02682695795279727), 5.3204635076568614e-08*V**3 + 7.5496069727198645e-06*V**2 + 0.0003235935979618136*V + 0.032275646951903006, 0.0035*((4*(numpy.exp(0.04*(V + 85)) - 1))/(numpy.exp(0.04*(V + 53)) + numpy.exp(0.08*(V + 53))) + (0.2*(V + 23))/(1 - numpy.exp((-0.04)*(V + 23)))))
+    i_Na = (-E_Na + V)*(g_Nac + j*(h*(g_Na*m**3)))
+    i_x1 = ((0.008*x1)*(numpy.exp(0.04*(V + 77)) - 1))/numpy.exp(0.04*(V + 35))
+    i_s = (f*(d*g_s))*(-E_s + V)
+    dd_dt = alpha_d*(1 - d) - beta_d*d
+    values[0] = dd_dt
+    df_dt = alpha_f*(1 - f) - beta_f*f
+    values[1] = df_dt
+    dh_dt = alpha_h*(1 - h) - beta_h*h
+    values[2] = dh_dt
+    dj_dt = alpha_j*(1 - j) - beta_j*j
+    values[3] = dj_dt
+    dm_dt = alpha_m*(1 - m) - beta_m*m
+    values[4] = dm_dt
+    dx1_dt = alpha_x1*(1 - x1) - beta_x1*x1
+    values[5] = dx1_dt
+    dCai_dt = ((-0.01)*i_s)/1 + 0.07*(0.0001 - Cai)
+    values[6] = dCai_dt
+    dV_dt = (Istim - (i_K1 + (i_x1 + (i_Na + i_s))))/C
+    values[7] = dV_dt
+
+    return values
+
+
+def monitor_values(t, states, parameters):
+
+    # Assign states
+    d = states[0]
+    f = states[1]
+    h = states[2]
+    j = states[3]
+    m = states[4]
+    x1 = states[5]
+    Cai = states[6]
+    V = states[7]
+
+    # Assign parameters
+    C = parameters[0]
+    E_Na = parameters[1]
+    IstimAmplitude = parameters[2]
+    IstimEnd = parameters[3]
+    IstimPeriod = parameters[4]
+    IstimPulseDuration = parameters[5]
+    IstimStart = parameters[6]
+    g_Na = parameters[7]
+    g_Nac = parameters[8]
+    g_s = parameters[9]
+
+    # Assign expressions
+    shape = 26 if len(states.shape) == 1 else (26, states.shape[1])
+    values = numpy.zeros(shape)
+    E_s = -13.0287*numpy.log(0.001*Cai) - 82.3
+    values[0] = E_s
+    Istim = numpy.where(numpy.logical_and((IstimStart <= t), (t <= IstimPulseDuration + IstimStart)), IstimAmplitude, 0)
+    values[1] = Istim
+    alpha_d = (0.095*numpy.exp((-(V - 5))/100))/(numpy.exp((-(V - 5))/13.89) + 1)
+    values[2] = alpha_d
+    alpha_f = (0.012*numpy.exp((-(V + 28))/125))/(numpy.exp((V + 28)/6.67) + 1)
+    values[3] = alpha_f
+    alpha_h = 0.126*numpy.exp((-0.25)*(V + 77))
+    values[4] = alpha_h
+    alpha_j = (0.055*numpy.exp((-0.25)*(V + 78)))/(numpy.exp((-0.2)*(V + 78)) + 1)
+    values[5] = alpha_j
+    alpha_m = numpy.where((numpy.abs(V + 47.0) < 0.013894954943731372), 2.710505431213761e-19*V**3 + 0.008333333333333382*V**2 + 1.2833333333333363*V + 51.90833333333339, ((-1)*(V + 47))/(numpy.exp((-0.1)*(V + 47)) - 1))
+    values[6] = alpha_m
+    alpha_x1 = (0.0005*numpy.exp((V + 50)/12.1))/(numpy.exp((V + 50)/17.5) + 1)
+    values[7] = alpha_x1
+    beta_d = (0.07*numpy.exp((-(V + 44))/59))/(numpy.exp((V + 44)/20) + 1)
+    values[8] = beta_d
+    beta_f = (0.0065*numpy.exp((-(V + 30))/50))/(numpy.exp((-(V + 30))/5) + 1)
+    values[9] = beta_f
+    beta_h = 1.7/(numpy.exp((-0.082)*(V + 22.5)) + 1)
+    values[10] = beta_h
+    beta_j = 0.3/(numpy.exp((-0.1)*(V + 32)) + 1)
+    values[11] = beta_j
+    beta_m = 40*numpy.exp((-0.056)*(V + 72))
+    values[12] = beta_m
+    beta_x1 = (0.0013*numpy.exp((-(V + 20))/16.67))/(numpy.exp((-(V + 20))/25) + 1)
+    values[13] = beta_x1
+    i_K1 = numpy.where((numpy.abs(V + 23.0) < 0.02682695795279727), 5.3204635076568614e-08*V**3 + 7.5496069727198645e-06*V**2 + 0.0003235935979618136*V + 0.032275646951903006, 0.0035*((4*(numpy.exp(0.04*(V + 85)) - 1))/(numpy.exp(0.04*(V + 53)) + numpy.exp(0.08*(V + 53))) + (0.2*(V + 23))/(1 - numpy.exp((-0.04)*(V + 23)))))
+    values[14] = i_K1
+    i_Na = (-E_Na + V)*(g_Nac + j*(h*(g_Na*m**3)))
+    values[15] = i_Na
+    i_x1 = ((0.008*x1)*(numpy.exp(0.04*(V + 77)) - 1))/numpy.exp(0.04*(V + 35))
+    values[16] = i_x1
+    i_s = (f*(d*g_s))*(-E_s + V)
+    values[17] = i_s
+    dd_dt = alpha_d*(1 - d) - beta_d*d
+    values[18] = dd_dt
+    df_dt = alpha_f*(1 - f) - beta_f*f
+    values[19] = df_dt
+    dh_dt = alpha_h*(1 - h) - beta_h*h
+    values[20] = dh_dt
+    dj_dt = alpha_j*(1 - j) - beta_j*j
+    values[21] = dj_dt
+    dm_dt = alpha_m*(1 - m) - beta_m*m
+    values[22] = dm_dt
+    dx1_dt = alpha_x1*(1 - x1) - beta_x1*x1
+    values[23] = dx1_dt
+    dCai_dt = ((-0.01)*i_s)/1 + 0.07*(0.0001 - Cai)
+    values[24] = dCai_dt
+    dV_dt = (Istim - (i_K1 + (i_x1 + (i_Na + i_s))))/C
+    values[25] = dV_dt
+
+    return values
+
+
+
+def rush_larsen(states, t, dt, parameters):
+
+    # Assign states
+    d = states[0]
+    f = states[1]
+    h = states[2]
+    j = states[3]
+    m = states[4]
+    x1 = states[5]
+    Cai = states[6]
+    V = states[7]
+
+    # Assign parameters
+    C = parameters[0]
+    E_Na = parameters[1]
+    IstimAmplitude = parameters[2]
+    IstimEnd = parameters[3]
+    IstimPeriod = parameters[4]
+    IstimPulseDuration = parameters[5]
+    IstimStart = parameters[6]
+    g_Na = parameters[7]
+    g_Nac = parameters[8]
+    g_s = parameters[9]
+
+    # Assign expressions
+
+    values = numpy.zeros_like(states, dtype=numpy.float64)
+    E_s = -13.0287*numpy.log(0.001*Cai) - 82.3
+    Istim = numpy.where(numpy.logical_and((IstimStart <= t), (t <= IstimPulseDuration + IstimStart)), IstimAmplitude, 0)
+    alpha_d = (0.095*numpy.exp((-(V - 5))/100))/(numpy.exp((-(V - 5))/13.89) + 1)
+    alpha_f = (0.012*numpy.exp((-(V + 28))/125))/(numpy.exp((V + 28)/6.67) + 1)
+    alpha_h = 0.126*numpy.exp((-0.25)*(V + 77))
+    alpha_j = (0.055*numpy.exp((-0.25)*(V + 78)))/(numpy.exp((-0.2)*(V + 78)) + 1)
+    alpha_m = numpy.where((numpy.abs(V + 47.0) < 0.013894954943731372), 2.710505431213761e-19*V**3 + 0.008333333333333382*V**2 + 1.2833333333333363*V + 51.90833333333339, ((-1)*(V + 47))/(numpy.exp((-0.1)*(V + 47)) - 1))
+    alpha_x1 = (0.0005*numpy.exp((V + 50)/12.1))/(numpy.exp((V + 50)/17.5) + 1)
+    beta_d = (0.07*numpy.exp((-(V + 44))/59))/(numpy.exp((V + 44)/20) + 1)
+    beta_f = (0.0065*numpy.exp((-(V + 30))/50))/(numpy.exp((-(V + 30))/5) + 1)
+    beta_h = 1.7/(numpy.exp((-0.082)*(V + 22.5)) + 1)
+    beta_j = 0.3/(numpy.exp((-0.1)*(V + 32)) + 1)
+    beta_m = 40*numpy.exp((-0.056)*(V + 72))
+    beta_x1 = (0.0013*numpy.exp((-(V + 20))/16.67))/(numpy.exp((-(V + 20))/25) + 1)
+    i_K1 = numpy.where((numpy.abs(V + 23.0) < 0.02682695795279727), 5.3204635076568614e-08*V**3 + 7.5496069727198645e-06*V**2 + 0.0003235935979618136*V + 0.032275646951903006, 0.0035*((4*(numpy.exp(0.04*(V + 85)) - 1))/(numpy.exp(0.04*(V + 53)) + numpy.exp(0.08*(V + 53))) + (0.2*(V + 23))/(1 - numpy.exp((-0.04)*(V + 23)))))
+    i_Na = (-E_Na + V)*(g_Nac + j*(h*(g_Na*m**3)))
+    i_x1 = ((0.008*x1)*(numpy.exp(0.04*(V + 77)) - 1))/numpy.exp(0.04*(V + 35))
+    i_s = (f*(d*g_s))*(-E_s + V)
+    dd_dt = alpha_d*(1 - d) - beta_d*d
+    dd_dt_linearized = -alpha_d - beta_d
+    values[0] = d + numpy.where(numpy.logical_or((dd_dt_linearized > 1e-08), (dd_dt_linearized < -1e-08)), dd_dt*(numpy.exp(dd_dt_linearized*dt) - 1)/dd_dt_linearized, dd_dt*dt)
+    df_dt = alpha_f*(1 - f) - beta_f*f
+    df_dt_linearized = -alpha_f - beta_f
+    values[1] = f + numpy.where(numpy.logical_or((df_dt_linearized > 1e-08), (df_dt_linearized < -1e-08)), df_dt*(numpy.exp(df_dt_linearized*dt) - 1)/df_dt_linearized, df_dt*dt)
+    dh_dt = alpha_h*(1 - h) - beta_h*h
+    dh_dt_linearized = -alpha_h - beta_h
+    values[2] = h + numpy.where(numpy.logical_or((dh_dt_linearized > 1e-08), (dh_dt_linearized < -1e-08)), dh_dt*(numpy.exp(dh_dt_linearized*dt) - 1)/dh_dt_linearized, dh_dt*dt)
+    dj_dt = alpha_j*(1 - j) - beta_j*j
+    dj_dt_linearized = -alpha_j - beta_j
+    values[3] = j + numpy.where(numpy.logical_or((dj_dt_linearized > 1e-08), (dj_dt_linearized < -1e-08)), dj_dt*(numpy.exp(dj_dt_linearized*dt) - 1)/dj_dt_linearized, dj_dt*dt)
+    dm_dt = alpha_m*(1 - m) - beta_m*m
+    dm_dt_linearized = -alpha_m - beta_m
+    values[4] = m + numpy.where(numpy.logical_or((dm_dt_linearized > 1e-08), (dm_dt_linearized < -1e-08)), dm_dt*(numpy.exp(dm_dt_linearized*dt) - 1)/dm_dt_linearized, dm_dt*dt)
+    dx1_dt = alpha_x1*(1 - x1) - beta_x1*x1
+    dx1_dt_linearized = -alpha_x1 - beta_x1
+    values[5] = x1 + numpy.where(numpy.logical_or((dx1_dt_linearized > 1e-08), (dx1_dt_linearized < -1e-08)), dx1_dt*(numpy.exp(dt*dx1_dt_linearized) - 1)/dx1_dt_linearized, dt*dx1_dt)
+    dCai_dt = ((-0.01)*i_s)/1 + 0.07*(0.0001 - Cai)
+    values[6] = Cai + dCai_dt*dt
+    dV_dt = (Istim - (i_K1 + (i_x1 + (i_Na + i_s))))/C
+    values[7] = V + dV_dt*dt
+
+    return values
