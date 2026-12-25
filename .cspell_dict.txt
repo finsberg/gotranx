@@ -65,6 +65,7 @@ dstp
 dthis
 dtps
 dtsp
+dtype
 dunused
 dxdt
 electrophysiological
