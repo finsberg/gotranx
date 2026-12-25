@@ -209,6 +209,16 @@ signatures (`scheme(states, t, dt, parameters)`, `missing_values(t, states, para
 `inspect.signature`. `missing_values` computes what the *other* half needs. `ode.missing_variables`
 is a dict `{name: index}` (index into the missing-variables array).
 
+**A flux that crosses the split** (`J_TRPN = trpnmax*dCaTRPN_dt`) is applied on both sides: the
+contraction half moves `CaTRPN` by its scheme's increment, while EP removes what `missing_values`
+gives, the derivative at one time. The difference accumulates calcium over beats. Generate the
+contraction half with `missing_values_increment=True` and, after each of its steps, send
+`missing_values_increment(states_old, states_new, t, dt, parameters, missing_variables)` instead:
+each `d<state>_dt` in an output becomes `(X_new - X_old)/dt`, so EP removes exactly what troponin
+bound; outputs without a derivative (`Ta`) are their values at `(t + dt, states_new)`. An output
+that is not linear in its own states' derivatives with state-independent coefficients raises
+`ValueError`. Details: https://finsberg.github.io/gotranx/docs/composition.html.
+
 Choose the split's outputs for what the consumer needs: with `outputs=["Ta"]`, Land's passive state
 `Cd` stays in the EP half; add `Tp` (passive tension) to the outputs if the mechanics side needs it.
 

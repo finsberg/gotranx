@@ -598,7 +598,11 @@ def generated():
     ]:
         namespace: dict = {}
         code = gotranx.cli.gotran2py.get_code(
-            model, scheme=[Scheme.rush_larsen], format=Format.none, missing_values=missing
+            model,
+            scheme=[Scheme.rush_larsen],
+            format=Format.none,
+            missing_values=missing,
+            missing_values_increment=missing is not None,
         )
         exec(code, namespace)
         modules.append(namespace)

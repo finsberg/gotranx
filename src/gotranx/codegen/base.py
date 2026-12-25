@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import abc
+import re
 import typing
 from enum import Enum
 
@@ -15,6 +16,9 @@ from .. import atoms
 from .. import schemes
 
 logger = structlog.get_logger()
+
+#: The two state arguments of `missing_values_increment`: `states_old` and `states_new`
+OLD_NEW = ("old", "new")
 
 
 class Func(typing.NamedTuple):
@@ -370,13 +374,13 @@ class CodeGenerator(abc.ABC):
 
         return self._format(code)
 
-    def _shape_info(self, shape) -> str:
+    def _shape_info(self, shape, states: str = "states") -> str:
         if self._shape == Shape.dynamic:
-            return f"shape = {shape} if len(states.shape) == 1 else ({shape}, states.shape[1])"
+            return f"shape = {shape} if len({states}.shape) == 1 else ({shape}, {states}.shape[1])"
         elif self._shape == Shape.single:
             return f"shape = {shape}"
         elif self._shape == Shape.multiple:
-            return f"shape = ({shape}, states.shape[1])"
+            return f"shape = ({shape}, {states}.shape[1])"
         else:
             raise ValueError(f"Invalid shape: {self._shape}")
 
@@ -487,6 +491,131 @@ class CodeGenerator(abc.ABC):
             values_type="numpy.zeros(shape)",
             missing_variables=missing_variables,
             post_function_signature=rhs.post_function_signature,
+            **self._method_kwargs(),
+        )
+
+        return self._format(code)
+
+    def missing_values_increment(
+        self, values: dict[str, int], order: SchemeArgument | str = SchemeArgument.stdp
+    ) -> str:
+        """Generate code for `missing_values_increment`: the values `missing_values(values)`
+        gives, as applied over a step (see :func:`gotranx.increments.increment_expressions`).
+
+        The function takes the states before and after the step where the scheme takes the
+        states (by default `states_old, states_new, t, dt, parameters`, then the missing
+        variables when the ODE has them), and returns the values laid out as
+        `missing_values(values)`. An output that is linear in derivatives of the ODE's states is
+        the rate the step applied, e.g. `0.07*(CaTRPN_new - CaTRPN_old)/dt`; any other output is
+        its value at `(t + dt, states_new)`.
+
+        Parameters
+        ----------
+        values : dict[str, int]
+            The outputs, and their index in the returned values
+        order : SchemeArgument | str, optional
+            The order of the arguments, as for a scheme, by default SchemeArgument.stdp
+
+        Returns
+        -------
+        str
+            The generated code
+
+        Raises
+        ------
+        ValueError
+            If an output has no exact increment
+        """
+        from ..increments import increment_expressions
+
+        func = self._scheme_arguments(order)
+        arguments = []
+        for argument in func.arguments:
+            if re.search(r"\bstates\b", argument):
+                arguments += [re.sub(r"\bstates\b", f"states_{when}", argument) for when in OLD_NEW]
+            else:
+                arguments.append(argument)
+        if self._missing_variables:
+            arguments += [self.missing_variables_argument]
+
+        taken = {
+            a.name
+            for a in (
+                *self.ode.states,
+                *self.ode.parameters,
+                *self.ode.intermediates,
+                *self.ode.state_derivatives,
+            )
+        } | set(self._missing_variables)
+        # The names of the arguments, and of what the function assigns
+        taken |= {f"states_{when}" for when in OLD_NEW} | {"t", "dt", "parameters", "values"}
+        old = {}
+        for state in self.ode.states:
+            name = f"{state.name}_old"
+            while name in taken:
+                name += "_"
+            taken.add(name)
+            old[state.symbol] = sympy.Symbol(name, real=True)
+        dt = sympy.Symbol("dt")
+        t = self.ode.t
+        # Raises for an output that has no exact increment
+        increment_expressions(self.ode, list(values), old, dt)
+
+        # Print the same assignments as missing_values, at (t + dt, states_new), with every
+        # derivative the outputs need replaced by the rate the step applied
+        applied_rate = {
+            d.symbol: (d.state.symbol - old[d.state.symbol]) / dt
+            for d in self.ode.state_derivatives
+        }
+        assignments = {x.symbol: x for x in self.ode.sorted_assignments(remove_unused=False)}
+        needed: set[sympy.Symbol] = set()
+        stack = [x.symbol for x in assignments.values() if x.name in values]
+        while stack:
+            symbol = stack.pop()
+            if symbol in needed or symbol not in assignments:
+                continue
+            needed.add(symbol)
+            if symbol in applied_rate:
+                continue
+            stack.extend(assignments[symbol].expr.free_symbols)
+
+        values_idx = sympy.IndexedBase("values", shape=len(values))
+        values_lst = []
+        for p in self.ode.states + self.ode.parameters:
+            if p.name in values:
+                values_lst.append(self._doprint(values_idx[values[p.name]], p.symbol))
+        for symbol, x in assignments.items():
+            if symbol not in needed:
+                continue
+            expr = applied_rate.get(symbol, x.expr.xreplace({t: t + dt}))
+            values_lst.append(self._doprint(x.symbol, expr, use_variable_prefix=True))
+            if x.name in values:
+                values_lst.append(self._doprint(values_idx[values[x.name]], x.symbol))
+
+        states = {
+            when: sympy.IndexedBase(f"states_{when}", shape=(self.ode.num_states,))
+            for when in OLD_NEW
+        }
+        used_old = {old[d.state.symbol] for d in self.ode.state_derivatives if d.symbol in needed}
+        old_assignments = "\n".join(
+            self._doprint(old[state.symbol], states["old"][i], use_variable_prefix=True)
+            for i, state in enumerate(self.ode.sorted_states())
+            if old[state.symbol] in used_old
+        )
+        new_assignments = self._state_assignments(states["new"], remove_unused=False)
+
+        code = self.template.method(
+            name="missing_values_increment",
+            args=", ".join(arguments),
+            states="\n".join(filter(None, [old_assignments, new_assignments])),
+            parameters=self._parameter_assignments(func.parameters),
+            values="\n".join(values_lst),
+            return_name=func.return_name,
+            num_return_values=len(values),
+            shape_info=self._shape_info(len(values), states="states_new"),
+            values_type="numpy.zeros(shape)",
+            missing_variables=self._missing_variables_assignments(),
+            post_function_signature=func.post_function_signature,
             **self._method_kwargs(),
         )
 

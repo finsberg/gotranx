@@ -9,7 +9,7 @@ from ..load import load_ode
 from ..schemes import Scheme
 from ..ode import ODE
 
-from .utils import add_schemes
+from .utils import add_schemes, missing_values_increment_code
 
 logger = structlog.get_logger()
 
@@ -20,6 +20,7 @@ def get_code(
     format: Format = Format.clang_format,
     remove_unused: bool = False,
     missing_values: dict[str, int] | None = None,
+    missing_values_increment: bool = False,
     delta: float = 1e-8,
     stiff_states: list[str] | None = None,
     cse: bool = True,
@@ -40,6 +41,9 @@ def get_code(
         Remove unused variables, by default False
     missing_values : dict[str, int] | None, optional
         Missing values, by default None
+    missing_values_increment : bool, optional
+        Also generate `missing_values_increment`: the values of `missing_values` as applied
+        over a step, by default False. Needs `missing_values`
     delta : float, optional
         Delta value for the rush larsen schemes, by default 1e-8
     stiff_states : list[str] | None, optional
@@ -71,6 +75,7 @@ def get_code(
         scheme=scheme,
         format=format,
         missing_values=missing_values,
+        missing_values_increment=missing_values_increment,
         delta=delta,
         stiff_states=stiff_states,
         cse=cse,
@@ -82,6 +87,7 @@ def assemble(
     scheme: list[Scheme] | None = None,
     format: Format = Format.clang_format,
     missing_values: dict[str, int] | None = None,
+    missing_values_increment: bool = False,
     delta: float = 1e-8,
     stiff_states: list[str] | None = None,
     cse: bool = True,
@@ -97,6 +103,7 @@ def assemble(
         _missing_values = codegen.missing_values(missing_values)
     else:
         _missing_values = ""
+    _increment = missing_values_increment_code(codegen, missing_values, missing_values_increment)
 
     comp = (
         [
@@ -112,6 +119,7 @@ def assemble(
             codegen.rhs(),
             codegen.monitor_values(),
             _missing_values,
+            *_increment,
         ]
         + add_schemes(
             codegen,

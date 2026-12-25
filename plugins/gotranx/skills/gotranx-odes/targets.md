@@ -13,7 +13,8 @@ gotranx ode2py model.ode --scheme rush_larsen_2 -o model.py
 ```
 
 Python API: `gotranx.cli.gotran2py.get_code(ode, scheme=[...], stiff_states=..., delta=..., cse=...,
-format=..., missing_values=..., shape=..., backend=...)` returns the source as a string (write it to a
+format=..., missing_values=..., missing_values_increment=..., shape=...,
+backend=...)` returns the source as a string (write it to a
 file, or `exec` it into a dict). Singularity removal is chosen when loading, not here:
 `gotranx.load_ode(path, remove_singularities=False)`.
 
@@ -28,6 +29,7 @@ The generated module contains:
 | `monitor_values(t, states, parameters)` | all intermediates (currents, active tension, …), index with `monitor_index` |
 | `<scheme>(states, t, dt, parameters)` | one step — note: **`states` first** |
 | `missing_values(...)` | only for split models: what the other half needs |
+| `missing_values_increment(states_old, states_new, t, dt, parameters, missing_variables)` | only with `missing_values_increment=True`: `missing_values` as applied over the step (a flux `c*dX_dt` becomes `c*(X_new - X_old)/dt`; see [composition.md](composition.md)) |
 
 Split models (see [composition.md](composition.md)) take the missing variables as an extra last
 argument: `rhs(t, states, parameters, missing_variables)`,

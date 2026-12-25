@@ -193,6 +193,67 @@ An `.ode` file is written unguarded, and every gotranx command that loads one
 guards it. Saving a guarded model would have it guarded again on load: each
 guard nested in a second one, and the time to find them spent twice.
 
+## Exchanging a flux across a split
+
+A split model is stepped as two modules, each generated with `missing_values`
+for what the other needs. A flux that crosses the split is applied on both
+sides. Split at `cai`, the toy's `mechanics` module moves `CaTRPN` and sends
+`J = 0.07*dCaTRPN_dt`, which EP removes from `cai` (`dcai_dt += -toy.J`).
+`missing_values` gives `J` from the derivative at one time, and EP holds it
+over its steps, but the mechanics module moved `CaTRPN` by its scheme's
+increment over its whole step. The two amounts differ, and the difference
+accumulates: calcium is created or lost with every exchange, at a rate set by
+the mechanics time step.
+
+`missing_values_increment=True` also generates `missing_values_increment`,
+which returns what the module applied over a step, laid out as
+`missing_values`:
+
+```python
+mechanics = split.get_component("mechanics").to_ode()
+ep = split - split.get_component("mechanics")
+code = gotranx.cli.gotran2py.get_code(
+    mechanics,
+    scheme=[gotranx.schemes.Scheme.rush_larsen],
+    missing_values=ep.missing_variables,
+    missing_values_increment=True,
+)
+```
+
+It takes the states before and after the step:
+`missing_values_increment(states_old, states_new, t, dt, parameters, missing_variables)`
+in Python (without `missing_variables` when the module has none), and in C, C++,
+CUDA and UFL the arguments of a scheme, with `states_old, states_new` in place
+of `states`. For each output:
+
+- An output that is linear in derivatives `d<state>_dt` of the module's own
+  states, with coefficients that do not depend on its states, has each
+  derivative replaced by the rate the step applied: `J` is
+  `0.07*(CaTRPN_new - CaTRPN_old)/dt`. That is what the module moved, whatever
+  its scheme, so what EP removes over the step is exactly what troponin bound.
+- An output without such a derivative, such as the tension `Ta`, is its value
+  at the new state: `missing_values(t + dt, states_new, parameters, ...)`.
+- Any other output, such as `CaTRPN*dCaTRPN_dt` or `Max(dCaTRPN_dt, 0)`, has no
+  exact increment, and generation raises a `ValueError` that names it.
+
+Only the explicit `d<state>_dt` references are converted. An output that
+computes a rate in another way, for example by repeating the right-hand side of
+`dCaTRPN_dt` instead of naming it, is an ordinary expression and is evaluated at
+the new state. The coefficients are evaluated at the new time `t + dt`. The
+expressions themselves are given by `gotranx.increments.increment_expressions`.
+
+Call it after each step of the sending module, with the states before and after
+that step, and send its values in place of `missing_values`:
+
+```python
+old = y_mechanics.copy()
+y_mechanics = mechanics_model["rush_larsen"](y_mechanics, t, dt, p_mechanics, cai)
+J = mechanics_model["missing_values_increment"](old, y_mechanics, t, dt, p_mechanics, cai)
+```
+
+This makes the exchange exact. How the receiving module applies the flux in its
+own scheme is the same approximation the unsplit model makes.
+
 ## From the command line
 
 ```
