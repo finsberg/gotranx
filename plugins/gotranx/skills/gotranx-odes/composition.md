@@ -214,8 +214,10 @@ contraction half moves `CaTRPN` by its scheme's increment, while EP removes what
 gives, the derivative at one time. The difference accumulates calcium over beats. Generate the
 contraction half with `missing_values_increment=True` and, after each of its steps, send
 `missing_values_increment(states_old, states_new, t, dt, parameters, missing_variables)` instead:
-each `d<state>_dt` in an output becomes `(X_new - X_old)/dt`, so EP removes exactly what troponin
-bound; outputs without a derivative (`Ta`) are their values at `(t + dt, states_new)`. An output
+each `d<state>_dt` in an output becomes `(X_new - X_old)/dt`, so EP is sent exactly what troponin
+bound. How much EP then removes depends on its own scheme: forward Euler removes `J*dt`, a
+Rush-Larsen update of `cai` scales it by `(1 - exp(-a*dt))/(a*dt)` (the same approximation the
+unsplit model makes). Outputs without a derivative (`Ta`) are their values at `(t + dt, states_new)`. An output
 that is not linear in its own states' derivatives with state-independent coefficients raises
 `ValueError`. Details: https://finsberg.github.io/gotranx/docs/composition.html.
 

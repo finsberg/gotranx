@@ -20,8 +20,9 @@
   JAX, C, C++, CUDA and UFL). For a split model, it returns what a module
   applied over a step: an output that is linear in derivatives of the module's
   own states, such as `J = 0.07*dCaTRPN_dt`, becomes
-  `0.07*(CaTRPN_new - CaTRPN_old)/dt`, so the module on the other side removes
-  exactly what this one moved; an output without a derivative is its value at
+  `0.07*(CaTRPN_new - CaTRPN_old)/dt`, so the module on the other side is sent
+  exactly what this one moved (how much it removes depends on its own scheme,
+  as in the unsplit model); an output without a derivative is its value at
   `(t + dt, states_new)`. Any other output raises a `ValueError`.
   `gotranx.increments.increment_expressions` gives the expressions. Opt-in: no
   existing function or scheme changes.

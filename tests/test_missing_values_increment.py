@@ -342,30 +342,37 @@ DT_EP = 0.1
 EP_STEPS = 10  # EP steps per mechanics step
 
 
-def mismatch(split, exchange: str) -> numpy.ndarray:
-    """The cumulative `J*dt_mech - 0.07*dCaTRPN` after each exchange, in units of the total
-    `0.07*|dCaTRPN|` moved: what EP removed minus what troponin bound.
+def simulate(split, exchange: str, ep_scheme: Scheme = Scheme.rush_larsen) -> dict:
+    """The toy split stepped for `EXCHANGES` exchanges, with the flux sent as `exchange`
+    ("increment" or "derivative"). Per exchange: what troponin bound (`0.07*dCaTRPN`), what EP
+    was sent (`J*dt_mech`), and EP's own sum of its other sources (`dt_ep*(release - k_up*cai)`
+    at the states it stepped from); and `cai + 0.07*CaTRPN` before the first and after each.
 
-    The mechanics module steps first, from the calcium EP last sent; EP then steps `EP_STEPS`
-    times with the flux the mechanics module sent held (the order of the paper's experiment).
+    The mechanics module (`rush_larsen`) steps first, from the calcium EP last sent; EP then
+    steps `EP_STEPS` times with `ep_scheme` and the flux the mechanics module sent held (the
+    order of the paper's experiment).
     """
     mechanics, ep = only(split, "mechanics"), rest(split, "mechanics")
-    scheme = [Scheme.rush_larsen]
     m = module(
         gotran2py.get_code(
             mechanics,
-            scheme=scheme,
+            scheme=[Scheme.rush_larsen],
             missing_values=ep.missing_variables,
             missing_values_increment=True,
         )
     )
-    e = module(gotran2py.get_code(ep, scheme=scheme, missing_values=mechanics.missing_variables))
+    e = module(
+        gotran2py.get_code(ep, scheme=[ep_scheme], missing_values=mechanics.missing_variables)
+    )
     y_m, p_m = m["init_state_values"](), m["init_parameter_values"]()
     y_e, p_e = e["init_state_values"](), e["init_parameter_values"]()
-    i = m["state_index"]("CaTRPN")
+    i, c = m["state_index"]("CaTRPN"), e["state_index"]("cai")
+    j = ep.missing_variables["J"]
     dt_mech = EP_STEPS * DT_EP
     flux = numpy.zeros(len(ep.missing_variables))
-    total, moved, out = 0.0, 0.0, []
+    no_flux = numpy.zeros_like(flux)
+    out: dict[str, list[float]] = {"bound": [], "sent": [], "sources": []}
+    out["total"] = [y_e[c] + 0.07 * y_m[i]]
     t = 0.0
     for _ in range(EXCHANGES):
         cai = e["missing_values"](t, y_e, p_e, flux)
@@ -375,20 +382,46 @@ def mismatch(split, exchange: str) -> numpy.ndarray:
             flux = m["missing_values_increment"](old, y_m, t, dt_mech, p_m, cai)
         else:
             flux = m["missing_values"](t + dt_mech, y_m, p_m, cai)
+        sources = 0.0
         for k in range(EP_STEPS):
-            y_e = e["rush_larsen"](y_e, t + k * DT_EP, DT_EP, p_e, flux)
-        bound = 0.07 * (y_m[i] - old[i])
-        total += flux[ep.missing_variables["J"]] * dt_mech - bound
-        moved += abs(bound)
-        out.append(total)
+            sources += DT_EP * e["rhs"](t + k * DT_EP, y_e, p_e, no_flux)[c]
+            y_e = e[ep_scheme.value](y_e, t + k * DT_EP, DT_EP, p_e, flux)
+        out["bound"].append(0.07 * (y_m[i] - old[i]))
+        out["sent"].append(flux[j] * dt_mech)
+        out["sources"].append(sources)
+        out["total"].append(y_e[c] + 0.07 * y_m[i])
         t += dt_mech
-    return numpy.array(out) / moved
+    return {key: numpy.array(value) for key, value in out.items()}
 
 
-def test_split_exchange_is_conserved(split):
+def mismatch(split, exchange: str) -> numpy.ndarray:
+    """The cumulative `J*dt_mech - 0.07*dCaTRPN` after each exchange, in units of the total
+    `0.07*|dCaTRPN|` moved: what EP was sent minus what troponin bound."""
+    run = simulate(split, exchange)
+    return numpy.cumsum(run["sent"] - run["bound"]) / numpy.sum(numpy.abs(run["bound"]))
+
+
+def test_split_exchange_is_exact(split):
     increment = mismatch(split, "increment")
     assert numpy.max(numpy.abs(increment)) < 1e-12
     derivative = mismatch(split, "derivative")
     magnitude = numpy.abs(derivative)
     assert numpy.all(numpy.diff(magnitude) > 0)
     assert magnitude[-1] > 1e-3
+
+
+def total_error(split, exchange: str) -> float:
+    """With EP on forward Euler, which removes exactly `J*dt_mech` per exchange: the change in
+    `cai + 0.07*CaTRPN` over the run minus EP's own sum of its other sources, in units of the
+    sum of the magnitudes of everything that moved `cai` or `CaTRPN`."""
+    run = simulate(split, exchange, ep_scheme=Scheme.explicit_euler)
+    change = run["total"][-1] - run["total"][0]
+    scale = numpy.sum(numpy.abs(run["sources"])) + numpy.sum(numpy.abs(run["bound"]))
+    return (change - numpy.sum(run["sources"])) / scale
+
+
+def test_split_total_conserved_with_exact_receiver(split):
+    # Increment exchange: the total moves only by EP's other sources, to round-off
+    assert abs(total_error(split, "increment")) < 1e-13
+    # Derivative exchange: calcium is created or lost at the split
+    assert abs(total_error(split, "derivative")) > 1e-3
