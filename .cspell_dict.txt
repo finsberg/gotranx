@@ -65,6 +65,7 @@ dstp
 dthis
 dtps
 dtsp
+dtype
 dunused
 dxdt
 electrophysiological
@@ -117,6 +118,7 @@ jphysiol
 jupytext
 kernelspec
 kmcmdn
+koff
 Kristian
 lalr
 lambdified
@@ -257,6 +259,7 @@ Tusscher
 Tveito
 tworld
 unqualify
+unscaled
 ureg
 userfunc
 varphi

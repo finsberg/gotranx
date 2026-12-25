@@ -15,6 +15,8 @@ https://finsberg.github.io/gotranx/examples/second-order-rush-larsen/main.html (
 | `rush_larsen_2` | 2 | gating states, detected automatically | up to ~2× first order |
 | `generalized_rush_larsen_2` | 2 | every state | up to ~2× first order |
 | `hybrid_rush_larsen_2` | 2 | the states you list | up to ~2× first order |
+| `conservative_rush_larsen` | 1 | as `rush_larsen`; each Markov chain then rescaled to its sum | as `rush_larsen` |
+| `conservative_rush_larsen_2` | 2 | as `rush_larsen_2`; each Markov chain then rescaled to its sum | as `rush_larsen_2` |
 
 ## How to choose
 
@@ -118,13 +120,24 @@ ToR-ORd alone, paced at 1 Hz for 200 beats (converged APD90: 351 ms):
 | `generalized_rush_larsen`, 0.05 ms | 1.10 | 351 → 330 ms |
 | `hybrid_rush_larsen_2` without the chain, 0.025 ms | 1.0000 | 349 → 351 ms |
 
+On gotranx's own copy of ToR-ORd (`tests/odefiles/ToRORd_dyn_chloride.ode`, a slightly different
+version: APD90 359 ms after 200 beats), `conservative_rush_larsen_2` at 0.05 ms kept the chain's
+sum at 1.000000 and APD90 within 0.2 ms of a 0.001 ms reference over all 200 beats, at the same cost
+per step as `rush_larsen_2`, which ended at a sum of 0.780 and 55.6 ms off.
+
 The first beat is within about 1 ms of the reference in every row, so a one-beat check does not show
 this. For a model with such a chain that will be paced for more than a few beats (tissue, steady
 state, drug studies):
 
-- **Recommended:** `hybrid_rush_larsen_2` with every automatically detected gating state except the
-  chain's. The chain is then stepped explicitly, which keeps its sum exactly, but it is stiff: for
-  ToR-ORd this is stable at `dt` ≤ 0.025 ms and gives NaN at 0.04 ms and above.
+- **Recommended:** `conservative_rush_larsen_2`. It takes `rush_larsen_2`'s step and rescales each
+  conservation group (a set of states whose derivatives sum to zero and are linear in each other,
+  found by `gotranx.linearization.conservation_groups(ode)`, or given with
+  `--conservation-groups "C1,C2,C3,I_,O_"`) to its sum at the start of the step. The sum is kept
+  exactly at any `dt`, with `rush_larsen_2`'s order and accuracy. The generated module lists the
+  groups as `conservation_groups`. Check `gotranx list-schemes` lists it.
+- With a gotranx that does not have it: `hybrid_rush_larsen_2` with every automatically detected
+  gating state except the chain's. The chain is then stepped explicitly, which keeps its sum exactly,
+  but it is stiff: for ToR-ORd this is stable at `dt` ≤ 0.025 ms and gives NaN at 0.04 ms and above.
 - If the scheme or `dt` is fixed by the consumer: `rush_larsen_2` at `dt` ≤ 0.01 ms, and say how
   much drift remains.
 - Either way, run the multi-beat check of SKILL.md Step 5.

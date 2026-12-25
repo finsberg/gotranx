@@ -1,0 +1,30 @@
+# A stiff five-state Markov chain C1 <-> C2 <-> C3 <-> O <-> I, driven by a
+# prescribed voltage, written flux by flux so the derivatives cancel.
+# Rates span 1e-3 to 1e3 per ms. `k` scales every rate; `x` reads O, and no
+# chain state reads x. Used by the conservative Rush-Larsen tests.
+parameters("Chain", omega=0.05, k=1.0, tau_x=5.0)
+states("Chain", C1=1.0, C2=0.0, C3=0.0, O=0.0, I=0.0)
+states("Reader", x=0.0)
+
+expressions("Chain")
+v = 40*sin(omega*time)
+a12 = k*0.1*exp(v/25)
+b12 = k*0.001*exp(-v/25)
+a23 = k*10*exp(v/25)
+b23 = k*1.0*exp(-v/25)
+a3O = k*1000*exp(v/25)
+bO3 = k*10*exp(-v/25)
+aOI = k*1.0*exp(v/25)
+bIO = k*0.001*exp(-v/25)
+J12 = a12*C1 - b12*C2
+J23 = a23*C2 - b23*C3
+J3O = a3O*C3 - bO3*O
+JOI = aOI*O - bIO*I
+dC1_dt = -J12
+dC2_dt = J12 - J23
+dC3_dt = J23 - J3O
+dO_dt = J3O - JOI
+dI_dt = JOI
+
+expressions("Reader")
+dx_dt = (O - x)/tau_x

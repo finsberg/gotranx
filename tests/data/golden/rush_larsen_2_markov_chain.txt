@@ -1,0 +1,294 @@
+import numpy
+
+parameter = {'k': 0, 'omega': 1, 'tau_x': 2}
+
+
+def parameter_index(name: str) -> int:
+    """Return the index of the parameter with the given name
+
+    Arguments
+    ---------
+    name : str
+        The name of the parameter
+
+    Returns
+    -------
+    int
+        The index of the parameter
+
+    Raises
+    ------
+    KeyError
+        If the name is not a valid parameter
+    """
+
+    return parameter[name]
+
+
+state = {'x': 0, 'C1': 1, 'C2': 2, 'I': 3, 'C3': 4, 'O': 5}
+
+
+def state_index(name: str) -> int:
+    """Return the index of the state with the given name
+
+    Arguments
+    ---------
+    name : str
+        The name of the state
+
+    Returns
+    -------
+    int
+        The index of the state
+
+    Raises
+    ------
+    KeyError
+        If the name is not a valid state
+    """
+
+    return state[name]
+
+
+monitor = {'v': 0, 'dx_dt': 1, 'a12': 2, 'a23': 3, 'a3O': 4, 'aOI': 5, 'b12': 6, 'b23': 7, 'bIO': 8, 'bO3': 9, 'J12': 10, 'J23': 11, 'JOI': 12, 'J3O': 13, 'dC1_dt': 14, 'dC2_dt': 15, 'dI_dt': 16, 'dC3_dt': 17, 'dO_dt': 18}
+
+
+def monitor_index(name: str) -> int:
+    """Return the index of the monitor with the given name
+
+    Arguments
+    ---------
+    name : str
+        The name of the monitor
+
+    Returns
+    -------
+    int
+        The index of the monitor
+
+    Raises
+    ------
+    KeyError
+        If the name is not a valid monitor
+    """
+
+    return monitor[name]
+
+
+
+def init_parameter_values(**values):
+    """Initialize parameter values
+    """
+    #k=1.0, omega=0.05, tau_x=5.0
+
+    parameters = numpy.array([1.0, 0.05, 5.0], dtype=numpy.float64)
+
+    for key, value in values.items():
+        parameters[parameter_index(key)] = value
+
+    return parameters
+
+
+def init_state_values(**values):
+    """Initialize state values
+    """
+    #x=0.0, C1=1.0, C2=0.0, I=0.0, C3=0.0, O=0.0
+
+    states = numpy.array([0.0, 1.0, 0.0, 0.0, 0.0, 0.0], dtype=numpy.float64)
+
+    for key, value in values.items():
+        states[state_index(key)] = value
+
+    return states
+
+
+def rhs(t, states, parameters):
+
+    # Assign states
+    x = states[0]
+    C1 = states[1]
+    C2 = states[2]
+    I = states[3]
+    C3 = states[4]
+    O = states[5]
+
+    # Assign parameters
+    k = parameters[0]
+    omega = parameters[1]
+    tau_x = parameters[2]
+
+    # Assign expressions
+
+    values = numpy.zeros_like(states, dtype=numpy.float64)
+    v = 40*numpy.sin(omega*t)
+    dx_dt = (O - x)/tau_x
+    values[0] = dx_dt
+    a12 = (0.1*k)*numpy.exp(v/25)
+    a23 = (10*k)*numpy.exp(v/25)
+    a3O = (1000*k)*numpy.exp(v/25)
+    aOI = (1.0*k)*numpy.exp(v/25)
+    b12 = (0.001*k)*numpy.exp((-v)/25)
+    b23 = (1.0*k)*numpy.exp((-v)/25)
+    bIO = (0.001*k)*numpy.exp((-v)/25)
+    bO3 = (10*k)*numpy.exp((-v)/25)
+    J12 = C1*a12 - C2*b12
+    J23 = C2*a23 - C3*b23
+    JOI = -I*bIO + O*aOI
+    J3O = C3*a3O - O*bO3
+    dC1_dt = -J12
+    values[1] = dC1_dt
+    dC2_dt = J12 - J23
+    values[2] = dC2_dt
+    dI_dt = JOI
+    values[3] = dI_dt
+    dC3_dt = J23 - J3O
+    values[4] = dC3_dt
+    dO_dt = J3O - JOI
+    values[5] = dO_dt
+
+    return values
+
+
+def monitor_values(t, states, parameters):
+
+    # Assign states
+    x = states[0]
+    C1 = states[1]
+    C2 = states[2]
+    I = states[3]
+    C3 = states[4]
+    O = states[5]
+
+    # Assign parameters
+    k = parameters[0]
+    omega = parameters[1]
+    tau_x = parameters[2]
+
+    # Assign expressions
+    shape = 19 if len(states.shape) == 1 else (19, states.shape[1])
+    values = numpy.zeros(shape)
+    v = 40*numpy.sin(omega*t)
+    values[0] = v
+    dx_dt = (O - x)/tau_x
+    values[1] = dx_dt
+    a12 = (0.1*k)*numpy.exp(v/25)
+    values[2] = a12
+    a23 = (10*k)*numpy.exp(v/25)
+    values[3] = a23
+    a3O = (1000*k)*numpy.exp(v/25)
+    values[4] = a3O
+    aOI = (1.0*k)*numpy.exp(v/25)
+    values[5] = aOI
+    b12 = (0.001*k)*numpy.exp((-v)/25)
+    values[6] = b12
+    b23 = (1.0*k)*numpy.exp((-v)/25)
+    values[7] = b23
+    bIO = (0.001*k)*numpy.exp((-v)/25)
+    values[8] = bIO
+    bO3 = (10*k)*numpy.exp((-v)/25)
+    values[9] = bO3
+    J12 = C1*a12 - C2*b12
+    values[10] = J12
+    J23 = C2*a23 - C3*b23
+    values[11] = J23
+    JOI = -I*bIO + O*aOI
+    values[12] = JOI
+    J3O = C3*a3O - O*bO3
+    values[13] = J3O
+    dC1_dt = -J12
+    values[14] = dC1_dt
+    dC2_dt = J12 - J23
+    values[15] = dC2_dt
+    dI_dt = JOI
+    values[16] = dI_dt
+    dC3_dt = J23 - J3O
+    values[17] = dC3_dt
+    dO_dt = J3O - JOI
+    values[18] = dO_dt
+
+    return values
+
+
+
+def rush_larsen_2(states, t, dt, parameters):
+
+    # Assign states
+    x = states[0]
+    C1 = states[1]
+    C2 = states[2]
+    I = states[3]
+    C3 = states[4]
+    O = states[5]
+
+    # Assign parameters
+    k = parameters[0]
+    omega = parameters[1]
+    tau_x = parameters[2]
+
+    # Assign expressions
+
+    values = numpy.zeros_like(states, dtype=numpy.float64)
+    v = 40*numpy.sin(omega*t)
+    dx_dt = (O - x)/tau_x
+    dx_dt_linearized = -1/tau_x
+    x_mid = dx_dt*(numpy.exp((1/2)*dt*dx_dt_linearized) - 1)/dx_dt_linearized + x
+    a12 = (0.1*k)*numpy.exp(v/25)
+    a23 = (10*k)*numpy.exp(v/25)
+    a3O = (1000*k)*numpy.exp(v/25)
+    aOI = (1.0*k)*numpy.exp(v/25)
+    b12 = (0.001*k)*numpy.exp((-v)/25)
+    b23 = (1.0*k)*numpy.exp((-v)/25)
+    bIO = (0.001*k)*numpy.exp((-v)/25)
+    bO3 = (10*k)*numpy.exp((-v)/25)
+    J12 = C1*a12 - C2*b12
+    J23 = C2*a23 - C3*b23
+    JOI = -I*bIO + O*aOI
+    J3O = C3*a3O - O*bO3
+    dC1_dt = -J12
+    dC1_dt_linearized = -a12
+    C1_mid = C1 + numpy.where(numpy.logical_or((dC1_dt_linearized > 1e-08), (dC1_dt_linearized < -1e-08)), dC1_dt*(numpy.exp((1/2)*dC1_dt_linearized*dt) - 1)/dC1_dt_linearized, (1/2)*dC1_dt*dt)
+    dC2_dt = J12 - J23
+    dC2_dt_linearized = -a23 - b12
+    C2_mid = C2 + numpy.where(numpy.logical_or((dC2_dt_linearized > 1e-08), (dC2_dt_linearized < -1e-08)), dC2_dt*(numpy.exp((1/2)*dC2_dt_linearized*dt) - 1)/dC2_dt_linearized, (1/2)*dC2_dt*dt)
+    dI_dt = JOI
+    dI_dt_linearized = -bIO
+    I_mid = I + numpy.where(numpy.logical_or((dI_dt_linearized > 1e-08), (dI_dt_linearized < -1e-08)), dI_dt*(numpy.exp((1/2)*dI_dt_linearized*dt) - 1)/dI_dt_linearized, (1/2)*dI_dt*dt)
+    dC3_dt = J23 - J3O
+    dC3_dt_linearized = -a3O - b23
+    C3_mid = C3 + numpy.where(numpy.logical_or((dC3_dt_linearized > 1e-08), (dC3_dt_linearized < -1e-08)), dC3_dt*(numpy.exp((1/2)*dC3_dt_linearized*dt) - 1)/dC3_dt_linearized, (1/2)*dC3_dt*dt)
+    dO_dt = J3O - JOI
+    dO_dt_linearized = -aOI - bO3
+    O_mid = O + numpy.where(numpy.logical_or((dO_dt_linearized > 1e-08), (dO_dt_linearized < -1e-08)), dO_dt*(numpy.exp((1/2)*dO_dt_linearized*dt) - 1)/dO_dt_linearized, (1/2)*dO_dt*dt)
+    v_mid = 40*numpy.sin(omega*((1/2)*dt + t))
+    dx_dt_mid = (O_mid - x_mid)/tau_x
+    dx_dt_mid_linearized = -1/tau_x
+    values[0] = x + (dx_dt_mid + dx_dt_mid_linearized*(x - x_mid))*(numpy.exp(dt*dx_dt_mid_linearized) - 1)/dx_dt_mid_linearized
+    a12_mid = 0.1*k*numpy.exp((1/25)*v_mid)
+    a23_mid = 10*k*numpy.exp((1/25)*v_mid)
+    a3O_mid = 1000*k*numpy.exp((1/25)*v_mid)
+    aOI_mid = 1.0*k*numpy.exp((1/25)*v_mid)
+    b12_mid = 0.001*k*numpy.exp(-1/25*v_mid)
+    b23_mid = 1.0*k*numpy.exp(-1/25*v_mid)
+    bIO_mid = 0.001*k*numpy.exp(-1/25*v_mid)
+    bO3_mid = 10*k*numpy.exp(-1/25*v_mid)
+    J12_mid = C1_mid*a12_mid - C2_mid*b12_mid
+    J23_mid = C2_mid*a23_mid - C3_mid*b23_mid
+    JOI_mid = -I_mid*bIO_mid + O_mid*aOI_mid
+    J3O_mid = C3_mid*a3O_mid - O_mid*bO3_mid
+    dC1_dt_mid = -J12_mid
+    dC1_dt_mid_linearized = -a12_mid
+    values[1] = C1 + numpy.where(numpy.logical_or((dC1_dt_mid_linearized > 1e-08), (dC1_dt_mid_linearized < -1e-08)), (dC1_dt_mid + dC1_dt_mid_linearized*(C1 - C1_mid))*(numpy.exp(dC1_dt_mid_linearized*dt) - 1)/dC1_dt_mid_linearized, dt*(dC1_dt_mid + dC1_dt_mid_linearized*(C1 - C1_mid)))
+    dC2_dt_mid = J12_mid - J23_mid
+    dC2_dt_mid_linearized = -a23_mid - b12_mid
+    values[2] = C2 + numpy.where(numpy.logical_or((dC2_dt_mid_linearized > 1e-08), (dC2_dt_mid_linearized < -1e-08)), (dC2_dt_mid + dC2_dt_mid_linearized*(C2 - C2_mid))*(numpy.exp(dC2_dt_mid_linearized*dt) - 1)/dC2_dt_mid_linearized, dt*(dC2_dt_mid + dC2_dt_mid_linearized*(C2 - C2_mid)))
+    dI_dt_mid = JOI_mid
+    dI_dt_mid_linearized = -bIO_mid
+    values[3] = I + numpy.where(numpy.logical_or((dI_dt_mid_linearized > 1e-08), (dI_dt_mid_linearized < -1e-08)), (dI_dt_mid + dI_dt_mid_linearized*(I - I_mid))*(numpy.exp(dI_dt_mid_linearized*dt) - 1)/dI_dt_mid_linearized, dt*(dI_dt_mid + dI_dt_mid_linearized*(I - I_mid)))
+    dC3_dt_mid = J23_mid - J3O_mid
+    dC3_dt_mid_linearized = -a3O_mid - b23_mid
+    values[4] = C3 + numpy.where(numpy.logical_or((dC3_dt_mid_linearized > 1e-08), (dC3_dt_mid_linearized < -1e-08)), (dC3_dt_mid + dC3_dt_mid_linearized*(C3 - C3_mid))*(numpy.exp(dC3_dt_mid_linearized*dt) - 1)/dC3_dt_mid_linearized, dt*(dC3_dt_mid + dC3_dt_mid_linearized*(C3 - C3_mid)))
+    dO_dt_mid = J3O_mid - JOI_mid
+    dO_dt_mid_linearized = -aOI_mid - bO3_mid
+    values[5] = O + numpy.where(numpy.logical_or((dO_dt_mid_linearized > 1e-08), (dO_dt_mid_linearized < -1e-08)), (dO_dt_mid + dO_dt_mid_linearized*(O - O_mid))*(numpy.exp(dO_dt_mid_linearized*dt) - 1)/dO_dt_mid_linearized, dt*(dO_dt_mid + dO_dt_mid_linearized*(O - O_mid)))
+
+    return values

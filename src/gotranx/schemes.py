@@ -7,7 +7,12 @@ from structlog import get_logger
 
 from . import atoms
 from .ode import ODE
-from .linearization import diagonal_jacobian, gating_states
+from .linearization import (
+    check_conservation_groups,
+    conservation_groups as detect_conservation_groups,
+    diagonal_jacobian,
+    gating_states,
+)
 from . import sympytools
 from enum import Enum
 
@@ -58,6 +63,8 @@ class Scheme(str, Enum):
     generalized_rush_larsen_2 = "generalized_rush_larsen_2"
     rush_larsen_2 = "rush_larsen_2"
     hybrid_rush_larsen_2 = "hybrid_rush_larsen_2"
+    conservative_rush_larsen = "conservative_rush_larsen"
+    conservative_rush_larsen_2 = "conservative_rush_larsen_2"
 
 
 def get_scheme(scheme: str) -> scheme_func:
@@ -76,6 +83,10 @@ def get_scheme(scheme: str) -> scheme_func:
         func = rush_larsen_2
     elif scheme == "hybrid_rush_larsen_2":
         func = hybrid_rush_larsen_2
+    elif scheme == "conservative_rush_larsen":
+        func = conservative_rush_larsen
+    elif scheme == "conservative_rush_larsen_2":
+        func = conservative_rush_larsen_2
     else:
         raise ValueError(f"Unknown scheme {scheme}")
 
@@ -96,6 +107,27 @@ def get_scheme(scheme: str) -> scheme_func:
 def list_schemes() -> list[str]:
     """List available schemes"""
     return [s.value for s in Scheme]
+
+
+def resolve_conservation_groups(
+    ode: ODE,
+    conservation_groups: typing.Sequence[typing.Sequence[str]] | None,
+    remove_unused: bool,
+) -> list[list[str]]:
+    """The conservation groups to use: detected when ``conservation_groups`` is
+    None (:func:`gotranx.linearization.conservation_groups`), otherwise the
+    given ones, checked (:func:`gotranx.linearization.check_conservation_groups`)."""
+    if conservation_groups is None:
+        groups = detect_conservation_groups(ode, remove_unused=remove_unused)
+        if not groups:
+            logger.warning(
+                "No conservation group was found, so the conservative Rush-Larsen schemes "
+                "conserve nothing: they are the same as rush_larsen and rush_larsen_2. If "
+                "the model has groups, give them by hand (conservation_groups, or "
+                "--conservation-groups)"
+            )
+        return groups
+    return check_conservation_groups(ode, conservation_groups, remove_unused=remove_unused)
 
 
 def fraction_numerator_is_nonzero(expr):
@@ -244,6 +276,103 @@ def _linearization_plan(
     return {name: ([], expr) for name, expr in items}
 
 
+class _Rescaling:
+    """Correct each conservation group to its sum at the start of the step.
+
+    A member's final update is written to a local ``<state>_unscaled``
+    instead of its target. Once the group's last member has been updated, the
+    two sums, the factor and the members' rescaled targets are emitted. This is
+    safe because a final update writes only its own target, which no later
+    expression reads.
+    """
+
+    def __init__(self, groups: typing.Sequence[typing.Sequence[str]], names: "_NameAllocator"):
+        self.group_of = {name: k for k, group in enumerate(groups) for name in group}
+        self.size = [len(group) for group in groups]
+        self.names = names
+        self.pending: list[list[tuple[sympy.Symbol, sympy.Symbol, sympy.Expr]]] = [
+            [] for _ in groups
+        ]
+
+    def target(
+        self, state: sympy.Symbol, state_name: str, final: sympy.Symbol | sympy.Expr
+    ) -> tuple[sympy.Symbol | sympy.Expr, bool]:
+        """Where a state's final update goes, and whether that is a new local."""
+        k = self.group_of.get(state_name)
+        if k is None:
+            return final, False
+        local = self.names(state_name + "_unscaled")
+        self.pending[k].append((state, local, final))
+        return local, True
+
+    def _sum(
+        self, name: str, terms: typing.Sequence[sympy.Expr], printer: printer_func
+    ) -> tuple[sympy.Symbol, list[str]]:
+        """``terms`` summed one addition per line, in the order given.
+
+        A printer orders a sum's terms by name, and a member's name and its
+        ``_unscaled`` local can sort differently, so the two sums of a group
+        would add the same values in different orders and round apart. One
+        floating-point addition is commutative, so a chain of them does not.
+        """
+        lines: list[str] = []
+        partial: sympy.Expr = terms[0]
+        for j, term in enumerate(terms[1:], start=1):
+            target = self.names(name if j == len(terms) - 1 else f"{name}_partial_{j}")
+            lines.append(printer(target, sympy.Add(partial, term), use_variable_prefix=True))
+            partial = target
+        return typing.cast(sympy.Symbol, partial), lines
+
+    def done(self, state_name: str, printer: printer_func) -> list[str]:
+        """The correction's lines, once ``state_name`` is its group's last member.
+
+        ``S`` is the group's sum at the start of the step and ``S̃`` after the
+        unscaled step. Where the members share a sign (``|S̃| = Σ|ỹ_j|``, exact
+        in floating point) they are rescaled, ``ỹ_i S / S̃``, with the factor 1
+        where ``S̃`` is 0. Otherwise ``S̃`` can be round-off, and the rescaling
+        would wipe them out, so they get ``ỹ_i + |ỹ_i| (S - S̃) / Σ|ỹ_j|``,
+        which also conserves ``S`` and is the same rescaling for one sign.
+        """
+        k = self.group_of.get(state_name)
+        if k is None or len(self.pending[k]) < self.size[k]:
+            return []
+        members = self.pending[k]
+        total, eqs = self._sum(f"_conservation_sum_{k}", [s for s, _, _ in members], printer)
+        unscaled, lines = self._sum(
+            f"_conservation_unscaled_sum_{k}", [local for _, local, _ in members], printer
+        )
+        eqs += lines
+        weight, lines = self._sum(
+            f"_conservation_abs_sum_{k}", [abs(local) for _, local, _ in members], printer
+        )
+        eqs += lines
+        factor = self.names(f"_conservation_factor_{k}")
+        correction = self.names(f"_conservation_correction_{k}")
+        eqs.append(
+            printer(
+                factor,
+                sympytools.Conditional(abs(unscaled) > 0, total / unscaled, sympy.Integer(1)),
+                use_variable_prefix=True,
+            )
+        )
+        eqs.append(
+            printer(
+                correction,
+                sympytools.Conditional(weight > 0, (total - unscaled) / weight, sympy.Integer(0)),
+                use_variable_prefix=True,
+            )
+        )
+        same_sign = abs(unscaled) >= weight
+        eqs.extend(
+            printer(
+                final,
+                sympytools.Conditional(same_sign, local * factor, local + abs(local) * correction),
+            )
+            for _, local, final in members
+        )
+        return eqs
+
+
 class _NameAllocator:
     """Hand out identifiers that collide with nothing in the model, nor with
     anything handed out before (``V_mid`` taken -> ``V_mid_1``)."""
@@ -315,10 +444,14 @@ def _rush_larsen_scheme(
     delta: float,
     cse: bool,
     jacobian: dict[str, sympy.Expr],
+    groups: typing.Sequence[typing.Sequence[str]] = (),
 ) -> list[str]:
     """Every Rush-Larsen scheme: states in ``linearize`` (with a non-zero
     diagonal Jacobian entry) get the exponential update, all others the
     ``a -> 0`` limit (forward Euler at order 1, explicit midpoint at order 2).
+
+    The step's result for the members of each of ``groups`` (conservation
+    groups) is rescaled to the group's sum at the start of the step.
     """
     if order not in (1, 2):
         raise ValueError(f"order must be 1 or 2, got {order}")
@@ -338,10 +471,11 @@ def _rush_larsen_scheme(
             x.name: values[i] for i, x in enumerate(derivatives)
         }
         declare = False
-    else:
-        names = _NameAllocator(taken)
-        names.reserve(x.name + "_linearized" for x in to_linearize)
-        names.reserve(s.name for replacements, _ in plan.values() for s, _ in replacements)
+    names = _NameAllocator(taken)
+    names.reserve(x.name + "_linearized" for x in to_linearize)
+    names.reserve(s.name for replacements, _ in plan.values() for s, _ in replacements)
+    rescaling = _Rescaling(groups, names)
+    if order == 2:
         midpoint = {x.state.symbol: names(x.state.name + "_mid") for x in derivatives}
         stage1_dt = dt / 2
         target = {x.name: midpoint[x.state.symbol] for x in derivatives}
@@ -352,6 +486,9 @@ def _rush_larsen_scheme(
         eqs.append(printer(x.symbol, x.expr, use_variable_prefix=True))
         if not isinstance(x, atoms.StateDerivative):
             continue
+        final, local = target[x.name], False
+        if order == 1:
+            final, local = rescaling.target(x.state.symbol, x.state.name, final)
         if x.name in linearized_names:
             replacements, reduced = plan[x.name]
             eqs.extend(
@@ -362,21 +499,23 @@ def _rush_larsen_scheme(
                     expr_diff=reduced,
                     replacements=replacements,
                     dt=stage1_dt,
-                    target=target[x.name],
+                    target=final,
                     printer=printer,
                     delta=delta,
-                    declare_target=declare,
+                    declare_target=declare or local,
                 )
             )
         else:
             logger.debug(f"{x.state.name} is not linearized; using the a -> 0 limit")
             eqs.append(
                 printer(
-                    target[x.name],
+                    final,
                     x.state.symbol + stage1_dt * x.symbol,
-                    use_variable_prefix=declare,
+                    use_variable_prefix=declare or local,
                 )
             )
+        if order == 1:
+            eqs.extend(rescaling.done(x.state.name, printer))
     if order == 1:
         return eqs
 
@@ -405,6 +544,7 @@ def _rush_larsen_scheme(
         if not isinstance(x, atoms.StateDerivative):
             continue
         y = x.state.symbol
+        final, local = rescaling.target(y, x.state.name, values[i])
         if x.name in linearized_names:
             replacements, reduced = plan2[stage2_symbol.name]
             a_mid = linearized2[x.name]
@@ -416,13 +556,15 @@ def _rush_larsen_scheme(
                     expr_diff=reduced,
                     replacements=replacements,
                     dt=dt,
-                    target=values[i],
+                    target=final,
                     printer=printer,
                     delta=delta,
+                    declare_target=local,
                 )
             )
         else:
-            eqs.append(printer(values[i], y + dt * stage2_symbol))
+            eqs.append(printer(final, y + dt * stage2_symbol, use_variable_prefix=local))
+        eqs.extend(rescaling.done(x.state.name, printer))
         i += 1
     return eqs
 
@@ -662,6 +804,86 @@ def rush_larsen(
     )
 
 
+def conservative_rush_larsen(
+    ode: ODE,
+    dt: sympy.Symbol,
+    name: str = "values",
+    printer: printer_func = default_printer,
+    remove_unused: bool = False,
+    delta: float = 1e-8,
+    cse: bool = True,
+    conservation_groups: typing.Sequence[typing.Sequence[str]] | None = None,
+) -> list[str]:
+    r"""Generate the (first-order) conservative Rush-Larsen scheme for the ODE
+
+    :func:`rush_larsen`'s step, after which the states of each conservation
+    group (e.g. a Markov chain, see
+    :func:`gotranx.linearization.conservation_groups`) are rescaled to the
+    group's sum at the start of the step. With :math:`\tilde y` the
+    :func:`rush_larsen` step, a member is updated as
+
+    .. math::
+        y_i^{n+1} = \tilde y_i \, \frac{\sum_{j \in G} y_j^n}{\sum_{j \in G} \tilde y_j}
+
+    with the factor 1 where the denominator is 0. Members of mixed sign, whose
+    denominator can be round-off, get the additive form
+    :math:`\tilde y_i + |\tilde y_i| (\sum_G y_j^n - \sum_G \tilde y_j) / \sum_G |\tilde y_j|`
+    instead, which is the same rescaling for members of one sign.
+
+    Each group's sum is conserved exactly at any time step, and the order and
+    accuracy are those of :func:`rush_larsen`. Rush-Larsen and generalized
+    Rush-Larsen scale the flux between two states by each state's own factor,
+    so they do not conserve it (finsberg/gotranx#322). Since a Rush-Larsen
+    update of a chain state, and the forward-Euler update of an absorbing
+    one, are nonnegative, the states of a chain stay nonnegative, and below
+    the group's sum, at any time step. States outside every group get
+    :func:`rush_larsen`'s update; without a group the scheme is
+    :func:`rush_larsen`.
+
+    Parameters
+    ----------
+    ode : gotranx.ode.ODE
+        The ODE
+    dt : sympy.Symbol
+        The time step
+    name : str, optional
+        Name of array to be returned by the scheme, by default "values"
+    printer : printer_func, optional
+        A code printer, by default default_printer
+    remove_unused : bool, optional
+        Remove unused variables, by default False
+    delta : float, optional
+        Tolerance for zero division check, by default 1e-8
+    cse : bool, optional
+        Factor shared subexpressions out of the linearized expressions, by
+        default True (see :func:`generalized_rush_larsen`)
+    conservation_groups : Sequence[Sequence[str]] | None, optional
+        The groups, by state name, by default None, which detects them
+
+    Returns
+    -------
+    list[str]
+        A list of equations as strings
+    """
+    logger.debug("Generating conservative Rush-Larsen scheme", cse=cse)
+    jacobian = diagonal_jacobian(ode, remove_unused=remove_unused)
+    groups = resolve_conservation_groups(ode, conservation_groups, remove_unused)
+    linearize = _gating_linearize(ode, remove_unused, "conservative_rush_larsen", "forward Euler")
+    return _rush_larsen_scheme(
+        ode,
+        dt,
+        linearize=linearize,
+        order=1,
+        name=name,
+        printer=printer,
+        remove_unused=remove_unused,
+        delta=delta,
+        cse=cse,
+        jacobian=jacobian,
+        groups=groups,
+    )
+
+
 def generalized_rush_larsen_2(
     ode: ODE,
     dt: sympy.Symbol,
@@ -786,6 +1008,73 @@ def rush_larsen_2(
         delta=delta,
         cse=cse,
         jacobian=jacobian,
+    )
+
+
+def conservative_rush_larsen_2(
+    ode: ODE,
+    dt: sympy.Symbol,
+    name: str = "values",
+    printer: printer_func = default_printer,
+    remove_unused: bool = False,
+    delta: float = 1e-8,
+    cse: bool = True,
+    conservation_groups: typing.Sequence[typing.Sequence[str]] | None = None,
+) -> list[str]:
+    r"""Generate the second-order conservative Rush-Larsen scheme for the ODE
+
+    :func:`rush_larsen_2`'s step, after which the states of each conservation
+    group are rescaled to the group's sum at the start of the step (with
+    :func:`conservative_rush_larsen`'s additive form for members of mixed
+    sign); the midpoint is not rescaled. Each
+    group's sum is conserved exactly at any time step, and the order and
+    accuracy are those of :func:`rush_larsen_2`. That the states of a chain
+    stay nonnegative is measured, not proven: the full step's midpoint
+    linearization can be negative.
+
+    Parameters
+    ----------
+    ode : gotranx.ode.ODE
+        The ODE
+    dt : sympy.Symbol
+        The time step
+    name : str, optional
+        Name of array to be returned by the scheme, by default "values"
+    printer : printer_func, optional
+        A code printer, by default default_printer
+    remove_unused : bool, optional
+        Remove unused variables, by default False
+    delta : float, optional
+        Tolerance for zero division check, by default 1e-8
+    cse : bool, optional
+        Factor shared subexpressions out of the linearized expressions of each
+        stage, by default True
+    conservation_groups : Sequence[Sequence[str]] | None, optional
+        The groups, by state name, by default None, which detects them
+
+    Returns
+    -------
+    list[str]
+        A list of equations as strings
+    """
+    logger.debug("Generating second-order conservative Rush-Larsen scheme", cse=cse)
+    jacobian = diagonal_jacobian(ode, remove_unused=remove_unused)
+    groups = resolve_conservation_groups(ode, conservation_groups, remove_unused)
+    linearize = _gating_linearize(
+        ode, remove_unused, "conservative_rush_larsen_2", "explicit midpoint"
+    )
+    return _rush_larsen_scheme(
+        ode,
+        dt,
+        linearize=linearize,
+        order=2,
+        name=name,
+        printer=printer,
+        remove_unused=remove_unused,
+        delta=delta,
+        cse=cse,
+        jacobian=jacobian,
+        groups=groups,
     )
 
 

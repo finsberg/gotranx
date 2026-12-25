@@ -100,8 +100,10 @@ Present **2–3 approaches with trade-offs and a recommendation**. Typical axes:
   the same `dt`) vs `explicit_euler` (cheapest per step, needs a small `dt`) vs right-hand side + an
   adaptive stiff solver (reference quality, slow, not for tissue). **A model with a Markov chain
   (ToR-ORd's IKr) paced for many beats** drifts with both Rush–Larsen defaults at 0.05 ms (APD90
-  +65 ms with `rush_larsen_2`, −21 ms with GRL after 200 beats); offer `hybrid_rush_larsen_2`
-  without the chain at `dt` ≤ 0.025 ms, or `rush_larsen_2` at `dt` ≤ 0.01 ms. Details:
+  +65 ms with `rush_larsen_2`, −21 ms with GRL after 200 beats); offer `conservative_rush_larsen_2`,
+  which is `rush_larsen_2` with each chain rescaled to its sum, so the sum is kept exactly at any
+  `dt` (`gotranx list-schemes` must list it; older versions: `hybrid_rush_larsen_2` without the
+  chain at `dt` ≤ 0.025 ms, or `rush_larsen_2` at `dt` ≤ 0.01 ms). Details:
   [schemes.md](schemes.md#markov-chains-and-automatic-gating-detection).
 - **Backend**: plain numpy (simple, vectorized over cells) vs numba (fast loops, needs
   `--shape single`) vs a C extension (fastest on CPU, needs a compiler) vs CUDA (many cells on a
@@ -201,7 +203,8 @@ When adapting a gotranx example:
 2. **Multi-beat check** when the model will be paced for more than a few beats (tissue, steady
    state, drug studies): run 50–100 beats at the chosen `dt` and with a reference (`dt/10`, or a
    scheme that keeps the model's invariants), compare APD90 at the last beat, and track linear
-   invariants such as a Markov chain's occupancies summing to 1. A first beat that matches does not
+   invariants such as a Markov chain's occupancies summing to 1
+   (`gotranx.linearization.conservation_groups(ode)` lists the chains). A first beat that matches does not
    rule out an error that grows every beat: ToR-ORd with `rush_larsen_2` at 0.05 ms is within 1 ms
    on beat 1 and 65 ms off after 200 beats ([schemes.md](schemes.md#markov-chains-and-automatic-gating-detection)).
    A ToR-ORd beat takes a few seconds in generated numpy code, so ask before starting this run.

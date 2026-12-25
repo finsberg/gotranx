@@ -170,6 +170,15 @@ class CodeGenerator(abc.ABC):
             return self._format(code)
         return ""
 
+    def conservation_groups(self, groups: list[list[str]]) -> str:
+        """The conservation groups, by state name (see
+        :func:`gotranx.linearization.conservation_groups`). Only the Python,
+        UFL, JAX and C templates define it."""
+        make = getattr(self.template, "conservation_groups", None)
+        if make is None:
+            raise NotImplementedError(f"{type(self).__name__} cannot list conservation groups")
+        return self._format(make(data=groups))
+
     def state_index(self) -> str:
         code = self.template.state_index(
             data={s.name: i for i, s in enumerate(self.ode.sorted_states())}

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Added
+
+- The schemes `conservative_rush_larsen` and `conservative_rush_larsen_2`: the
+  `rush_larsen` and `rush_larsen_2` step, after which each conservation group
+  (a set of states whose derivatives sum to zero and are linear in each other,
+  such as the states of a Markov chain) is rescaled to its sum at the start of
+  the step. The sum is conserved exactly at any time step, with the order and
+  accuracy of the scheme it rescales (finsberg/gotranx#322). The other
+  Rush-Larsen schemes step each chain state with its own exponential, so the
+  sum drifts. `gotranx.linearization.conservation_groups(ode)` finds the
+  groups, `--conservation-groups` (or `conservation_groups=` in `get_code`)
+  gives them by hand, and the generated numpy, UFL and C code lists them as
+  `conservation_groups`.
+
 ### Changed
 
 - Python 3.12 or newer is now required; CI tests every Python version from 3.12
