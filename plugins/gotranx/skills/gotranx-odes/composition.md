@@ -219,7 +219,11 @@ bound. How much EP then removes depends on its own scheme: forward Euler removes
 Rush-Larsen update of `cai` scales it by `(1 - exp(-a*dt))/(a*dt)` (the same approximation the
 unsplit model makes). Outputs without a derivative (`Ta`) are their values at `(t + dt, states_new)`. An output
 that is not linear in its own states' derivatives with state-independent coefficients raises
-`ValueError`. Details: https://finsberg.github.io/gotranx/docs/composition.html.
+`ValueError`; the coefficients are evaluated at `t + dt`, so a time-dependent one (`k(t)*dX_dt`) is
+accepted but not exact. Names in `missing_values` that the half does not have are skipped (zero), as
+in `missing_values`. The symbolic expressions:
+`gotranx.increments.increment_expressions(ode, names, old, dt)` (`old` maps each state symbol to the
+symbol of its value before the step). Details: https://finsberg.github.io/gotranx/docs/composition.html.
 
 Choose the split's outputs for what the consumer needs: with `outputs=["Ta"]`, Land's passive state
 `Cd` stays in the EP half; add `Tp` (passive tension) to the outputs if the mechanics side needs it.

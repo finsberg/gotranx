@@ -507,7 +507,8 @@ class CodeGenerator(abc.ABC):
         variables when the ODE has them), and returns the values laid out as
         `missing_values(values)`. An output that is linear in derivatives of the ODE's states is
         the rate the step applied, e.g. `0.07*(CaTRPN_new - CaTRPN_old)/dt`; any other output is
-        its value at `(t + dt, states_new)`.
+        its value at `(t + dt, states_new)`. A name in `values` that is not in the ODE is
+        skipped, as in `missing_values`: its value stays zero.
 
         Parameters
         ----------
@@ -538,7 +539,7 @@ class CodeGenerator(abc.ABC):
         if self._missing_variables:
             arguments += [self.missing_variables_argument]
 
-        taken = {
+        own = {
             a.name
             for a in (
                 *self.ode.states,
@@ -546,7 +547,8 @@ class CodeGenerator(abc.ABC):
                 *self.ode.intermediates,
                 *self.ode.state_derivatives,
             )
-        } | set(self._missing_variables)
+        }
+        taken = own | set(self._missing_variables)
         # The names of the arguments, and of what the function assigns
         taken |= {f"states_{when}" for when in OLD_NEW} | {"t", "dt", "parameters", "values"}
         old = {}
@@ -558,8 +560,9 @@ class CodeGenerator(abc.ABC):
             old[state.symbol] = sympy.Symbol(name, real=True)
         dt = sympy.Symbol("dt")
         t = self.ode.t
-        # Raises for an output that has no exact increment
-        increment_expressions(self.ode, list(values), old, dt)
+        # Raises for an output that has no exact increment. A name that is not in the ODE is
+        # skipped, as missing_values skips it: its value stays zero
+        increment_expressions(self.ode, [name for name in values if name in own], old, dt)
 
         # Print the same assignments as missing_values, at (t + dt, states_new), with every
         # derivative the outputs need replaced by the rate the step applied

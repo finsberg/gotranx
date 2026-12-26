@@ -61,9 +61,14 @@ def increment_expressions(
     - Any other output (`CaTRPN*dCaTRPN_dt`, `Max(dCaTRPN_dt, 0)`, `0.07*dCaTRPN_dt + k`) has no
       exact increment and raises a `ValueError` that names it.
 
+    The coefficients are evaluated at `t + dt`, so the increment is exact only when they do not
+    change with time. A coefficient that depends on `t` is accepted, but `k(t)*dX_dt` becomes
+    `k(t + dt)*(X - old[X])/dt`, not the integral of `k(t)*dX_dt` over the step. (A coefficient
+    of the missing variables is exact, as long as they are the values held over the step.)
+
     Parameters
     ----------
-    ode : ODE
+    ode : gotranx.ode.ODE
         The module that applies the step
     names : Sequence[str]
         The outputs: states, parameters, intermediates or state derivatives of `ode`

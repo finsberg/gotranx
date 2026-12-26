@@ -23,7 +23,9 @@
   `0.07*(CaTRPN_new - CaTRPN_old)/dt`, so the module on the other side is sent
   exactly what this one moved (how much it removes depends on its own scheme,
   as in the unsplit model); an output without a derivative is its value at
-  `(t + dt, states_new)`. Any other output raises a `ValueError`.
+  `(t + dt, states_new)`. Any other output raises a `ValueError`. The
+  coefficients are evaluated at `t + dt`, so the increment is exact for
+  coefficients that do not change over the step.
   `gotranx.increments.increment_expressions` gives the expressions. Opt-in: no
   existing function or scheme changes.
 

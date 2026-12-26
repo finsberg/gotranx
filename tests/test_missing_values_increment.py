@@ -185,6 +185,27 @@ def test_unknown_output_is_refused(mechanics):
         increment_expressions(mechanics, ["nope"], {}, sympy.Symbol("dt"))
 
 
+def test_code_skips_names_not_in_the_module(mechanics):
+    """As `missing_values` does, e.g. an output of a third module in EP's `missing_variables`:
+    its value stays zero"""
+    values = {"J": 0, "other": 1, "Ta": 2}
+    python = module(
+        gotran2py.get_code(
+            mechanics,
+            scheme=[Scheme.rush_larsen],
+            missing_values=values,
+            missing_values_increment=True,
+        )
+    )
+    old, new, p, mv = one_step(python, Scheme.rush_larsen)
+    increment = python["missing_values_increment"](old, new, T, DT, p, mv)
+    expected = python["missing_values"](T + DT, new, p, mv)
+    assert increment[values["other"]] == expected[values["other"]] == 0
+    assert increment[values["Ta"]] == expected[values["Ta"]]
+    i = python["state_index"]("CaTRPN")
+    numpy.testing.assert_allclose(increment[values["J"]], 0.07 * (new[i] - old[i]) / DT, rtol=1e-14)
+
+
 @pytest.mark.parametrize("backend", [gotran2py, gotran2c, gotran2cpp, gotran2cuda, gotran2ufl])
 def test_requires_missing_values(mechanics, backend):
     with pytest.raises(ValueError, match="missing_values"):

@@ -242,8 +242,13 @@ of `states`. For each output:
 Only the explicit `d<state>_dt` references are converted. An output that
 computes a rate in another way, for example by repeating the right-hand side of
 `dCaTRPN_dt` instead of naming it, is an ordinary expression and is evaluated at
-the new state. The coefficients are evaluated at the new time `t + dt`. The
-expressions themselves are given by `gotranx.increments.increment_expressions`.
+the new state. The coefficients are evaluated at the new time `t + dt`, so the
+increment is exact only for coefficients that do not change over the step. A
+coefficient that depends on `t` is accepted: `k(t)*dX_dt` becomes
+`k(t + dt)*(X_new - X_old)/dt`, which is not the integral of `k(t)*dX_dt` over
+the step. A coefficient of the missing variables is exact, as long as they are
+the values the module was stepped with. The expressions themselves are
+given by `gotranx.increments.increment_expressions`.
 
 Call it after each step of the sending module, with the states before and after
 that step, and send its values in place of `missing_values`:
