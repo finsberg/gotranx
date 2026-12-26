@@ -9,6 +9,21 @@ from ..ode import ODE, in_subtree
 from ..schemes import Scheme, get_scheme
 
 
+def missing_values_increment_code(
+    codegen: CodeGenerator,
+    missing_values: dict[str, int] | None,
+    missing_values_increment: bool,
+) -> list[str]:
+    """The code of `missing_values_increment` for the outputs in `missing_values`, if asked for."""
+    if not missing_values_increment:
+        return []
+    if missing_values is None:
+        raise ValueError(
+            "missing_values_increment=True needs missing_values: the outputs to generate it for"
+        )
+    return [codegen.missing_values_increment(missing_values)]
+
+
 def add_schemes(
     codegen: CodeGenerator,
     scheme: list[Scheme] | None = None,

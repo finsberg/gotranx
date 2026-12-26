@@ -21,6 +21,7 @@ def get_code(
     format: Format = Format.clang_format,
     remove_unused: bool = False,
     missing_values: dict[str, int] | None = None,
+    missing_values_increment: bool = False,
     delta: float = 1e-8,
     stiff_states: list[str] | None = None,
     cse: bool = True,
@@ -41,6 +42,9 @@ def get_code(
         Remove unused variables, by default False
     missing_values : dict[str, int] | None, optional
         Missing values, by default None
+    missing_values_increment : bool, optional
+        Also generate `missing_values_increment`: the values of `missing_values` as applied
+        over a step, by default False. Needs `missing_values`
     delta : float, optional
         Delta value for the rush larsen schemes, by default 1e-8
     stiff_states : list[str] | None, optional
@@ -72,6 +76,7 @@ def get_code(
         scheme=scheme,
         format=format,
         missing_values=missing_values,
+        missing_values_increment=missing_values_increment,
         delta=delta,
         stiff_states=stiff_states,
         cse=cse,

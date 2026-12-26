@@ -7,8 +7,9 @@ import typing
 
 from ..exceptions import ReservedName
 
-#: Arrays with one column per cell. `parameters` is shared by every cell.
-STRIDED_ARRAYS = ("states", "values", "missing_variables")
+#: Arrays with one column per cell (`states_old` and `states_new` are the states of
+#: `missing_values_increment`). `parameters` is shared by every cell.
+STRIDED_ARRAYS = ("states", "values", "missing_variables", "states_old", "states_new")
 
 
 class GPUIndexingMixin:

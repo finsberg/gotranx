@@ -39,6 +39,12 @@ exceptions
 .. automodule:: gotranx.exceptions
     :members:
 
+increments
+----------
+
+.. automodule:: gotranx.increments
+    :members:
+
 expressions
 -----------
 
